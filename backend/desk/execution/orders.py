@@ -75,8 +75,10 @@ def order_events(order_id: UUID) -> list[dict]:
     return fetch_all("SELECT * FROM order_events WHERE order_id = :id ORDER BY id", {"id": order_id})
 
 
-def transition(order_id: UUID, to_state: OrderState | str, **fields: Any) -> dict:
-    """Move an order to `to_state`, setting optional columns in `fields`. Returns the updated row."""
+def transition(order_id: UUID, to_state: OrderState | str, payload: dict | None = None, **fields: Any) -> dict:
+    """Move an order to `to_state`, setting optional columns in `fields`. Returns the updated row.
+
+    `payload` is extra context (e.g. {"source": "reconcile"}) recorded on the order_events row only."""
     dst = OrderState(to_state)
     bad = set(fields) - _UPDATABLE
     if bad:
@@ -96,7 +98,7 @@ def transition(order_id: UUID, to_state: OrderState | str, **fields: Any) -> dic
         sets = ["state = :state", "updated_at = now()"] + [f"{k} = :{k}" for k in fields]
         params = {"id": order_id, "state": dst.value, **fields}
         updated = fetch_one(f"UPDATE orders SET {', '.join(sets)} WHERE id = :id RETURNING *", params, conn=c)
-        _insert_event(c, order_id, network, src.value, dst.value, fields)
+        _insert_event(c, order_id, network, src.value, dst.value, {**fields, **(payload or {})})
     log.info("order.transition", order_id=str(order_id), network=network, from_state=src.value,
              to_state=dst.value, **{k: str(v) for k, v in fields.items()})
     _publish(network, order_id, dst.value, src.value, fields)
