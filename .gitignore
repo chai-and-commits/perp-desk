@@ -20,3 +20,4 @@ out/
 .DS_Store
 *.log
 evals/results/*.json
+.claude/
