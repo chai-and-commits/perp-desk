@@ -55,6 +55,7 @@ python -m desk.cli.run --symbol BTC [--as-of 2026-12-05T12:00:00Z] [--profile pa
 make kill ARGS=--flatten          # kill switch from the CLI (works with the LLM provider down)
 make rearm
 python -m desk.cli.reconcile      # local vs venue reconciliation report
+python -m desk.cli.venue_check --network testnet [--order-test]   # pre-flight: keys, agent approval, account
 python -m desk.cli.report --write docs/RESULTS.md
 ```
 
