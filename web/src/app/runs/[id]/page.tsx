@@ -53,6 +53,14 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
     load();
   }, [load]);
 
+  // Fallback: refresh every 4s while the run is in flight, in case a proxy buffers the event stream.
+  const inFlight = detail ? !TERMINAL.has(detail.run.status) : true;
+  useEffect(() => {
+    if (!inFlight) return;
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [inFlight, load]);
+
   const scheduleRefetch = useCallback(() => {
     if (refetchTimer.current) clearTimeout(refetchTimer.current);
     refetchTimer.current = setTimeout(load, 300);
