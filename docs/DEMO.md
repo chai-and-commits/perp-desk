@@ -1,6 +1,6 @@
 # Demo video (5–8 min)
 
-Link: https://drive.google.com/drive/folders/1LUWZ54Gz8P8ftF6J2KI9SujQ58xN4I3Z?usp=sharing
+Link: https://drive.google.com/file/d/1Z66zFvrmzEOKf87La7leVa16YSHY9v7O/view?usp=sharing
 
 ## What the recorded video shows
 Recorded on the **paper** venue with the free OpenRouter models (no funded testnet wallet was available in time).
