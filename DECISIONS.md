@@ -26,7 +26,7 @@ feeds, gap detection, fill sync and decision scoring. The API process runs recon
 ## Where the agent design departs from the reference
 - **Facts are gathered in code, not by LLM tool calls.** Each analyst gets a numbered fact sheet
   (`[F3] funding 7d z-score = 2.4 (funding|ETH|…)`) built from as-of tools, and must cite fact ids.
-  Free models are weak at tool calling, so this makes runs reliable on Llama. It also makes every number
+  Free models are weak at tool calling, so this keeps runs reliable on free models (OpenRouter Nemotron). It also makes every number
   traceable, because the evidence on an intent is a list of `{label, value, source_table, source_id}`.
 - **Trader prices are checked in code.** The limit price must be within 0.5% of mark, and the stop
   between 0.5× and 3× ATR. If not, the Trader gets one repair prompt; after that, code computes the
