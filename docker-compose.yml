@@ -1,0 +1,58 @@
+# `docker compose up` -> Postgres + API + web on the paper venue and the free model.
+# No paid key and no venue key needed.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: desk
+      POSTGRES_PASSWORD: desk
+      POSTGRES_DB: desk
+    ports: ["5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U desk"]
+      interval: 2s
+      retries: 30
+
+  api:
+    build: {context: ., dockerfile: backend/Dockerfile}
+    environment:
+      DATABASE_URL: postgresql+psycopg://desk:desk@db:5432/desk
+      DESK_NETWORK: ${DESK_NETWORK:-paper}
+      DESK_MODEL_PROFILE: ${DESK_MODEL_PROFILE:-free}
+      DESK_ADMIN_USER: ${DESK_ADMIN_USER:-admin}
+      DESK_ADMIN_PASSWORD: ${DESK_ADMIN_PASSWORD:-change-me}
+      DESK_SESSION_SECRET: ${DESK_SESSION_SECRET:-dev-secret-change-me}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      HL_TESTNET_ACCOUNT_ADDRESS: ${HL_TESTNET_ACCOUNT_ADDRESS:-}
+      HL_TESTNET_AGENT_PRIVATE_KEY: ${HL_TESTNET_AGENT_PRIVATE_KEY:-}
+      HL_MAINNET_ACCOUNT_ADDRESS: ${HL_MAINNET_ACCOUNT_ADDRESS:-}
+      HL_MAINNET_AGENT_PRIVATE_KEY: ${HL_MAINNET_AGENT_PRIVATE_KEY:-}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["8000:8000"]
+
+  worker:
+    # market-data feeds (WS + RSS) and decision scoring
+    build: {context: ., dockerfile: backend/Dockerfile}
+    command: ["sh", "-c", "python -m desk.db && python -m desk.cli.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://desk:desk@db:5432/desk
+      DESK_NETWORK: ${DESK_NETWORK:-paper}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+    depends_on:
+      db: {condition: service_healthy}
+
+  web:
+    build: {context: ./web}
+    environment:
+      API_URL: http://api:8000
+    depends_on: [api]
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata:
