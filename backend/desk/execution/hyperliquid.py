@@ -243,7 +243,10 @@ class HyperliquidVenue:
             order_type: dict = {"limit": {"tif": req.tif}}
         elif req.order_type == "market":
             mark, _ = self.mark_price(req.symbol)
-            raw = mark * (1 + MARKET_SLIPPAGE if is_buy else 1 - MARKET_SLIPPAGE)
+            slip = MARKET_SLIPPAGE
+            if not req.reduce_only:  # entries may not cross further than the gate's price band allows
+                slip = min(slip, network_config(self.network).limits.price_band_bps / 1e4)
+            raw = mark * (1 + slip if is_buy else 1 - slip)
             px = rounding.aggressive_price(raw, szd, req.side)
             order_type = {"limit": {"tif": "Ioc"}}
         elif req.order_type in ("stop_market", "take_profit_market"):
@@ -361,6 +364,7 @@ class HyperliquidVenue:
             "side": _side(o.get("side", "")),
             "size": _f(o.get("sz")),                   # remaining
             "orig_size": _f(o.get("origSz")),
+            "filled_size": max((_f(o.get("origSz")) or 0.0) - (_f(o.get("sz")) or 0.0), 0.0),
             "limit_px": _f(o.get("limitPx"), None),
             "trigger_px": _f(o.get("triggerPx"), None),
             "status_ts": wrapper.get("statusTimestamp"),

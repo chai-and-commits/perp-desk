@@ -398,3 +398,28 @@ def test_signing_never_reuses_a_ms_nonce():
     for t in threads:
         t.join()
     assert len(seen) == 20 and len(set(seen)) == 20
+
+
+def test_get_order_by_cloid_reports_filled_size(venue, info):
+    c = cloid_for(uuid.uuid4(), "entry")
+    info.query_order_by_cloid.return_value = {"status": "order", "order": {
+        "order": {"coin": "ETH", "side": "B", "limitPx": "3400.1", "sz": "0.04", "origSz": "0.1",
+                  "oid": 77, "cloid": c},
+        "status": "canceled", "statusTimestamp": 1}}
+    o = venue.get_order_by_cloid(c)
+    assert abs(o["filled_size"] - 0.06) < 1e-12
+    from desk.execution.oms import _ack_from_venue
+
+    ack = _ack_from_venue(c, o)
+    assert ack.status == "partially_filled" and abs(ack.filled_size - 0.06) < 1e-12
+
+
+def test_market_entry_slippage_capped_by_price_band(venue, exchange, monkeypatch):
+    from desk.settings import network_config
+
+    cfg = network_config("testnet")
+    cfg.limits.price_band_bps = 50
+    monkeypatch.setattr(hl, "network_config", lambda n: cfg)
+    exchange.order.return_value = _filled(0.1, 3460.0)
+    venue.place_order(req(order_type="market", limit_px=None, side="buy"))
+    assert exchange.order.call_args.kwargs["limit_px"] <= 3456.78 * 1.005 + 0.1

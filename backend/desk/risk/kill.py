@@ -1,7 +1,8 @@
 """Kill switch (C3). Plain code: NO LLM imports, must work when the LLM provider is down.
 
-engage() sets the DB flag FIRST so nothing new can pass the gate, then cancels and optionally
-flattens. Partial failures are collected in the summary and never raised after the flag is set.
+engage() sets the DB flag FIRST so nothing new can pass the gate, then cancels resting entries and optionally
+flattens. Reduce-only stops / take-profits are only cancelled once a flatten succeeded, so positions are never
+left without their stop. Partial failures are collected in the summary and never raised after the flag is set.
 """
 from __future__ import annotations
 
@@ -46,14 +47,74 @@ def _notify(network: str, kind: str, message: str, data: dict[str, Any]) -> None
         log.warning("kill_alert_failed", network=network, error=str(e))
 
 
-def _cancel_local(network: str, errors: list[str]) -> int:
+PROTECTIVE_KINDS = ("stop", "take_profit")
+
+
+def _cancel_venue(venue: Any, keep_protective: bool, errors: list[str]) -> tuple[int, bool]:
+    """Cancel resting venue orders. With keep_protective, reduce-only orders (stops / take-profits) stay on
+    the book so open positions keep their protection. Returns (cancelled, ok)."""
+    list_fn, cancel_fn = getattr(venue, "open_orders", None), getattr(venue, "cancel", None)
+    if keep_protective and list_fn and cancel_fn:
+        try:
+            resting = list_fn()
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"open_orders: {e}")
+            return 0, False
+        n, ok = 0, True
+        for o in resting:
+            if o.reduce_only:
+                continue
+            if not o.client_order_id:
+                errors.append(f"cancel {o.symbol} oid={o.venue_order_id}: no cloid")
+                ok = False
+                continue
+            try:
+                if cancel_fn(o.symbol, o.client_order_id):
+                    n += 1
+                else:
+                    ok = False
+                    errors.append(f"cancel {o.symbol} {o.client_order_id}: venue refused")
+            except Exception as e:  # noqa: BLE001
+                ok = False
+                errors.append(f"cancel {o.symbol} {o.client_order_id}: {e}")
+        return n, ok
+    try:
+        return int(venue.cancel_all() or 0), True
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"cancel_all: {e}")
+        return 0, False
+
+
+def _still_open(venue: Any) -> set[str] | None:
+    """Client order ids still resting on the venue, or None if the venue cannot be read."""
+    fn = getattr(venue, "open_orders", None) if venue is not None else None
+    if fn is None:
+        return None
+    try:
+        return {o.client_order_id for o in fn() if o.client_order_id}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _cancel_local(network: str, errors: list[str], *, venue_ok: bool, still_open: set[str] | None,
+                  keep_protective: bool) -> int:
+    """Mark local open orders cancelled, but never one that may still be live on the venue: if the venue
+    cancel failed and the venue cannot be re-read, leave local state alone so reconcile can see it."""
+    if not venue_ok and still_open is None:
+        errors.append("local_cancel: skipped, venue state unknown (run reconcile)")
+        return 0
     try:
         n = 0
         with tx() as c:
             rows = fetch_all(
-                "SELECT id, state FROM orders WHERE network = :n AND state <> ALL(:t) FOR UPDATE",
+                "SELECT id, state, kind, client_order_id FROM orders "
+                "WHERE network = :n AND state <> ALL(:t) FOR UPDATE",
                 {"n": network, "t": list(TERMINAL)}, conn=c)
             for r in rows:
+                if keep_protective and r["kind"] in PROTECTIVE_KINDS:
+                    continue
+                if still_open is not None and r["client_order_id"] in still_open:
+                    continue
                 execute("UPDATE orders SET state = 'cancelled', updated_at = now() WHERE id = :i",
                         {"i": r["id"]}, conn=c)
                 execute(
@@ -123,6 +184,8 @@ def _flatten(network: str, venue: Any, errors: list[str]) -> list[dict]:
                         "error": ack.error, "order_id": str(oid)})
             if ack.status == "rejected":
                 errors.append(f"flatten {p.symbol}: {ack.error}")
+            elif ack.status != "filled" or (ack.filled_size or 0) < size - 1e-12:
+                errors.append(f"flatten {p.symbol}: only {ack.filled_size or 0} of {size} filled ({ack.status})")
         except Exception as e:  # noqa: BLE001
             errors.append(f"flatten {p.symbol}: {e}")
     return out
@@ -141,14 +204,22 @@ def engage(network: str, actor: str, flatten: bool = False, reason: str = "") ->
         venue = get_venue(network)  # type: ignore[arg-type]
     except Exception as e:  # noqa: BLE001
         errors.append(f"venue: {e}")
+    venue_ok = False
     if venue is not None:
-        try:
-            cancelled = int(venue.cancel_all() or 0)
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"cancel_all: {e}")
-    local = _cancel_local(network, errors)
+        # Entries are cancelled first; stops / take-profits stay until positions are actually flat, so a
+        # kill without flatten (or a failed flatten) never leaves an open position without its stop.
+        cancelled, venue_ok = _cancel_venue(venue, keep_protective=True, errors=errors)
     if flatten and venue is not None:
         flattened = _flatten(network, venue, errors)
+        flat_ok = not any(e.startswith(("flatten", "account")) for e in errors)
+        if flat_ok:
+            extra, ok2 = _cancel_venue(venue, keep_protective=False, errors=errors)
+            cancelled += extra
+            venue_ok = venue_ok and ok2
+    keep_protective = not (flatten and venue is not None and not any(
+        e.startswith(("flatten", "account")) for e in errors))
+    local = _cancel_local(network, errors, venue_ok=venue_ok, still_open=_still_open(venue),
+                          keep_protective=keep_protective)
     summary = {"network": network, "cancelled": max(cancelled, local), "venue_cancelled": cancelled,
                "local_cancelled": local, "flattened": flattened, "errors": errors}
     try:

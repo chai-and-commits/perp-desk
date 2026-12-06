@@ -53,6 +53,11 @@ class OrderIntent(BaseModel):
                 raise ValueError("long stop_loss must be below entry")
             if self.side == Side.sell and self.stop_loss <= ref:
                 raise ValueError("short stop_loss must be above entry")
+        if ref and self.take_profit and not self.reduce_only:
+            if self.side == Side.buy and self.take_profit <= ref:
+                raise ValueError("long take_profit must be above entry")
+            if self.side == Side.sell and self.take_profit >= ref:
+                raise ValueError("short take_profit must be below entry")
         return self
 
 
@@ -116,7 +121,7 @@ def check_transition(src: OrderState, dst: OrderState) -> None:
 # ---------------- risk gate (C3) ----------------
 class GateCheck(BaseModel):
     name: str            # symbol_allowlist | max_order_notional | max_position | max_total_exposure |
-                         # max_leverage | max_daily_loss | price_band | stale_data | mandatory_stop |
+                         # max_leverage | max_daily_loss | price_band | stale_data | mandatory_stop | take_profit_side |
                          # kill_switch | mainnet_lock
     passed: bool
     detail: str

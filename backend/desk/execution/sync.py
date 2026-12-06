@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from desk.audit import audit
-from desk.db import execute, fetch_one, tx
+from desk.db import execute, fetch_all, fetch_one, tx
 from desk.events import publish
 from desk.log import get_logger
 from desk.types import ALLOWED_TRANSITIONS, DeskEvent, IllegalTransition, OrderState
@@ -90,7 +90,30 @@ def ingest_fills(network: str, fills: list) -> list[dict]:
     return new
 
 
-def _advance_from_fills(network: str, order_ids: set, source: str) -> None:
+def _cancel_siblings(network: str, order_id, venue) -> None:
+    """One-cancels-other: when a stop or take-profit fills, cancel the other protective order of the same entry
+    so it cannot close (or open against) a later position."""
+    o = fetch_one("SELECT kind, parent_order_id, symbol FROM orders WHERE id = :i", {"i": order_id})
+    if o is None or o["kind"] not in ("stop", "take_profit") or o["parent_order_id"] is None:
+        return
+    sibs = fetch_all("SELECT id, client_order_id FROM orders WHERE network = :n AND parent_order_id = :p "
+                     "AND id <> :i AND kind IN ('stop', 'take_profit') "
+                     "AND state IN ('submitted', 'acknowledged', 'partially_filled')",
+                     {"n": network, "p": o["parent_order_id"], "i": order_id})
+    for s in sibs:
+        try:
+            ok = venue.cancel(o["symbol"], s["client_order_id"]) if venue is not None else False
+            if ok:
+                advance_order(s["id"], "cancelled", network, payload={"source": "oco", "filled": str(order_id)})
+            else:
+                _alert("oco_cancel_failed", f"{o['symbol']} sibling {o['kind']} filled; could not cancel "
+                       f"order {s['id']}", network, severity="critical")
+        except Exception as e:  # noqa: BLE001
+            _alert("oco_cancel_failed", f"{o['symbol']} OCO cancel of {s['id']} failed: {e}", network,
+                   severity="critical")
+
+
+def _advance_from_fills(network: str, order_ids: set, source: str, venue=None) -> None:
     for oid in order_ids:
         o = fetch_one("SELECT id, state, size FROM orders WHERE id = :i AND network = :n", {"i": oid, "n": network})
         if o is None or o["state"] not in ("submitted", "acknowledged", "partially_filled"):
@@ -106,6 +129,8 @@ def _advance_from_fills(network: str, order_ids: set, source: str) -> None:
                       filled_size=sz, avg_fill_px=avg)
         publish(DeskEvent(type="order.update", network=network, order_id=oid,
                           data={"state": target, "filled_size": sz, "avg_fill_px": avg}))
+        if target == "filled":
+            _cancel_siblings(network, oid, venue)
 
 
 def sync_loop_once(network: str, venue=None) -> dict:
@@ -119,7 +144,7 @@ def sync_loop_once(network: str, venue=None) -> dict:
     for f in new:
         publish(DeskEvent(type="fill", network=network, order_id=f["order_id"], data=f))
         _alert("fill", f"{f['side']} {f['size']} {f['symbol']} @ {f['px']}", network, symbol=f["symbol"])
-    _advance_from_fills(network, {f["order_id"] for f in new if f["order_id"]}, "sync")
+    _advance_from_fills(network, {f["order_id"] for f in new if f["order_id"]}, "sync", venue)
 
     snap = False
     recent = fetch_one("SELECT 1 AS x FROM account_snapshots WHERE network = :n "

@@ -40,8 +40,10 @@ def _reconcile_orders(network: str, venue, diffs: list[dict]) -> None:
     open_by_cloid = {o.client_order_id: o for o in venue_open if o.client_order_id}
     local = fetch_all("SELECT * FROM orders WHERE network = :n AND state = ANY(:s)",
                       {"n": network, "s": list(NON_TERMINAL)})
-    local_cloids = {r["client_order_id"] for r in fetch_all(
-        "SELECT client_order_id FROM orders WHERE network = :n", {"n": network})}
+    all_local = fetch_all("SELECT id, client_order_id, state, symbol FROM orders WHERE network = :n",
+                          {"n": network})
+    local_cloids = {r["client_order_id"] for r in all_local}
+    terminal_local = {r["client_order_id"]: r for r in all_local if r["state"] not in NON_TERMINAL}
     adopted: set[str] = set()
 
     for o in local:
@@ -103,6 +105,14 @@ def _reconcile_orders(network: str, venue, diffs: list[dict]) -> None:
         if vo.client_order_id is None or vo.client_order_id not in local_cloids:
             diffs.append({"kind": "venue_open_local_missing", "symbol": vo.symbol,
                           "client_order_id": vo.client_order_id, "local": None, "action": "reported only",
+                          "venue": {"venue_order_id": vo.venue_order_id, "side": vo.side, "size": vo.size,
+                                    "limit_px": vo.limit_px, "order_type": vo.order_type}})
+        elif vo.client_order_id in terminal_local:
+            # live on the venue but closed locally (e.g. a cancel that never reached the venue)
+            r = terminal_local[vo.client_order_id]
+            diffs.append({"kind": "venue_open_local_terminal", "symbol": vo.symbol, "order_id": str(r["id"]),
+                          "client_order_id": vo.client_order_id, "local": {"state": r["state"]},
+                          "action": "reported only",
                           "venue": {"venue_order_id": vo.venue_order_id, "side": vo.side, "size": vo.size,
                                     "limit_px": vo.limit_px, "order_type": vo.order_type}})
 

@@ -45,6 +45,7 @@ def pos(sym, size):
 
 @pytest.fixture(autouse=True)
 def clean(db, monkeypatch):
+    execute("DELETE FROM fills WHERE network = :n", {"n": NET})
     execute("DELETE FROM order_events WHERE network = :n", {"n": NET})
     execute("DELETE FROM orders WHERE network = :n", {"n": NET})
     execute("UPDATE desk_state SET kill_engaged = false WHERE network = :n", {"n": NET})
@@ -151,3 +152,91 @@ def test_works_without_llm(monkeypatch):
     use(monkeypatch, FakeVenue([pos("BTC", 1)]))
     s = kill.engage(NET, "cli", flatten=True)
     assert kill.is_engaged(NET) and s["errors"] == []
+
+
+class BookVenue(FakeVenue):
+    """Venue with a real book: open_orders + cancel by cloid."""
+
+    def __init__(self, book, positions=(), fill_ratio=1.0):
+        super().__init__(positions)
+        self.book = list(book)
+        self.fill_ratio = fill_ratio
+
+    def open_orders(self):
+        return list(self.book)
+
+    def cancel(self, symbol, cloid):
+        self.book = [o for o in self.book if o.client_order_id != cloid]
+        return True
+
+    def cancel_all(self):
+        self.cancel_calls += 1
+        n, self.book = len(self.book), []
+        return n
+
+    def place_order(self, req):
+        self.placed.append(req)
+        filled = round(req.size * self.fill_ratio, 3)
+        return VenueOrderAck(client_order_id=req.client_order_id,
+                             status="filled" if self.fill_ratio == 1 else "partially_filled",
+                             venue_order_id="v1", filled_size=filled, avg_px=100.0)
+
+
+def add_kind(kind, state="acknowledged"):
+    oid, cloid = uuid.uuid4(), "0x" + uuid.uuid4().hex
+    execute("INSERT INTO orders (id, client_order_id, network, kind, symbol, side, size, order_type, state, "
+            "reduce_only) VALUES (:i, :c, :n, :k, 'BTC', 'sell', 1, 'stop_market', :s, :ro)",
+            {"i": oid, "c": cloid, "n": NET, "k": kind, "s": state, "ro": kind != "entry"})
+    return oid, cloid
+
+
+def resting(cloid, reduce_only):
+    from desk.execution.venue import VenueOpenOrder
+
+    return VenueOpenOrder(client_order_id=cloid, venue_order_id="1", symbol="BTC", side="sell", size=1,
+                          limit_px=None, trigger_px=90, reduce_only=reduce_only, order_type="Stop Market")
+
+
+def test_kill_without_flatten_keeps_stops(monkeypatch):
+    from desk.risk import kill
+
+    entry, ecl = add_kind("entry")
+    stop, scl = add_kind("stop")
+    venue = BookVenue([resting(ecl, False), resting(scl, True)], positions=[pos("BTC", 1)])
+    use(monkeypatch, venue)
+    s = kill.engage(NET, "cli")
+    assert s["errors"] == [] and venue.cancel_calls == 0
+    assert [o.client_order_id for o in venue.book] == [scl]
+    states = {r["id"]: r["state"] for r in fetch_all("SELECT id, state FROM orders WHERE network = :n", {"n": NET})}
+    assert states[entry] == "cancelled" and states[stop] == "acknowledged"
+
+
+def test_kill_with_flatten_removes_stops_after_close(monkeypatch):
+    from desk.risk import kill
+
+    _, scl = add_kind("stop")
+    venue = BookVenue([resting(scl, True)], positions=[pos("BTC", 1)])
+    use(monkeypatch, venue)
+    s = kill.engage(NET, "cli", flatten=True)
+    assert s["errors"] == [] and venue.book == []
+
+
+def test_partial_flatten_is_an_error_and_keeps_stops(monkeypatch):
+    from desk.risk import kill
+
+    _, scl = add_kind("stop")
+    venue = BookVenue([resting(scl, True)], positions=[pos("BTC", 1)], fill_ratio=0.5)
+    use(monkeypatch, venue)
+    s = kill.engage(NET, "cli", flatten=True)
+    assert any("only 0.5 of 1" in e for e in s["errors"])
+    assert [o.client_order_id for o in venue.book] == [scl]
+
+
+def test_failed_venue_cancel_leaves_local_orders_open(monkeypatch):
+    from desk.risk import kill
+
+    live = add_order("acknowledged")
+    use(monkeypatch, FakeVenue(cancel_raises=True))
+    kill.engage(NET, "cli")
+    st = fetch_all("SELECT state FROM orders WHERE id = :i", {"i": live})[0]["state"]
+    assert st == "acknowledged"

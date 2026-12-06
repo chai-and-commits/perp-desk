@@ -381,3 +381,33 @@ def test_cancel_all_and_flatten(env):
     assert o["entry"]["state"] == "cancelled" and o["stop"]["state"] == "cancelled"
     flat = env.venue.place_calls[-1]
     assert flat.symbol == "ETH" and flat.side == "buy" and flat.size == 1.5 and flat.reduce_only
+
+
+def test_ack_after_kill_switch_local_cancel_is_corrected_and_stop_placed(env, monkeypatch):
+    from desk.db import execute
+
+    iid = make_intent()
+    real_place = env.venue.place_order
+
+    def place_while_killed(req):
+        if req.order_type == "market":  # kill switch marks the in-flight entry cancelled
+            execute("UPDATE orders SET state = 'cancelled' WHERE client_order_id = :c",
+                    {"c": req.client_order_id})
+        return real_place(req)
+
+    monkeypatch.setattr(env.venue, "place_order", place_while_killed)
+    env.oms.process_intent(iid)
+    o = orders_for(iid)
+    assert o["entry"]["state"] == "filled" and "stop" in o
+    assert "order_state_race" in env.alerts
+
+
+def test_reduce_position_notional_never_rounds_above_position(env):
+    from desk.db import fetch_one
+
+    env.venue.mark = 97123.456
+    env.venue.positions = [VenuePosition(symbol="BTC", size=0.12345, entry_px=97000, mark_px=env.venue.mark,
+                                         liquidation_px=None, unrealized_pnl=0, leverage=1)]
+    out = env.oms.reduce_position("paper", "BTC", 1.0, "operator:t")
+    row = fetch_one("SELECT notional_usd FROM intents WHERE id = :i", {"i": out["intent_id"]})
+    assert float(row["notional_usd"]) <= 0.12345 * 97123.456
