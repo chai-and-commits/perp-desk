@@ -104,6 +104,14 @@ async def desk_events(run_id: UUID | None = None) -> AsyncIterator[dict]:
         await agen.aclose()
 
 
+async def _opened(gen: AsyncIterator[dict]) -> AsyncIterator[dict]:
+    """Send a comment first: proxies (the Next.js rewrite) hold response headers until the first body bytes,
+    and EventSource only reports 'open' once headers arrive."""
+    yield {"comment": "open"}
+    async for m in gen:
+        yield m
+
+
 def _msg(ev: dict) -> dict:
     """Unnamed SSE message: browsers' EventSource.onmessage only sees events without an `event:` name, so the
     type travels inside the JSON payload."""
@@ -159,9 +167,9 @@ async def run_stream(run_id: UUID) -> AsyncIterator[dict]:
 
 @router.get("/runs/{run_id}/stream")
 async def stream_run(run_id: UUID):
-    return EventSourceResponse(run_stream(run_id), ping=PING_S)
+    return EventSourceResponse(_opened(run_stream(run_id)), ping=PING_S)
 
 
 @router.get("/stream")
 async def stream_all():
-    return EventSourceResponse(global_stream(), ping=PING_S)
+    return EventSourceResponse(_opened(global_stream()), ping=PING_S)
