@@ -57,10 +57,14 @@ def collect(network: str | None = None) -> dict:
         p["avg_cost"] = p["cost"] / p["runs"]
         p["avg_tokens"] = p["tokens"] / p["runs"]
     lat: dict[str, list[float]] = {}
-    for o in fetch_all(f"SELECT network, latency_ms FROM orders {where} AND latency_ms IS NOT NULL",
-                       {"n": network}):
+    rtt: dict[str, list[float]] = {}
+    for o in fetch_all("SELECT network, latency_ms, EXTRACT(EPOCH FROM (acked_at - submitted_at)) * 1000 AS rtt"
+                       f" FROM orders {where} AND latency_ms IS NOT NULL", {"n": network}):
         lat.setdefault(o["network"], []).append(float(o["latency_ms"]))
-    orders = {n: {"count": len(v), "p50": percentile(v, 50), "p95": percentile(v, 95)}
+        if o["rtt"] is not None:
+            rtt.setdefault(o["network"], []).append(float(o["rtt"]))
+    orders = {n: {"count": len(v), "p50": percentile(v, 50), "p95": percentile(v, 95),
+                  "rtt_p50": percentile(rtt.get(n, []), 50), "rtt_p95": percentile(rtt.get(n, []), 95)}
               for n, v in sorted(lat.items())}
     return {"profiles": dict(sorted(profiles.items())), "orders": orders,
             "total_cost": sum(p["cost"] for p in profiles.values()), "evals": load_evals()}
@@ -84,11 +88,15 @@ def render(data: dict) -> str:
             f"{_f(p['cost'], 4, '$')} | {_f(p['avg_tokens'], 0)} | {ep} | "
             f"{_f(e.get('p50_latency_ms') if e else None, 0)} | "
             f"{_f(e.get('cost_usd') if e else None, 4, '$')} |")
-    lines += ["", "| Network | Orders | Order latency p50 (ms) | p95 (ms) |", "|---|---|---|---|"]
+    lines += ["", "Signal-to-ack = market-data timestamp the gate priced on -> venue ack. "
+              "Submit-to-ack = venue round trip only.", "",
+              "| Network | Orders | Signal-to-ack p50 (ms) | p95 (ms) | Submit-to-ack p50 (ms) | p95 (ms) |",
+              "|---|---|---|---|---|---|"]
     for n, o in data["orders"].items():
-        lines.append(f"| {n} | {o['count']} | {_f(o['p50'], 0)} | {_f(o['p95'], 0)} |")
+        lines.append(f"| {n} | {o['count']} | {_f(o['p50'], 0)} | {_f(o['p95'], 0)} | "
+                     f"{_f(o.get('rtt_p50'), 0)} | {_f(o.get('rtt_p95'), 0)} |")
     if not data["orders"]:
-        lines.append("| - | 0 | - | - |")
+        lines.append("| - | 0 | - | - | - | - |")
     lines += ["", f"Total LLM spend: ${data['total_cost']:.4f}"]
     return "\n".join(lines)
 
