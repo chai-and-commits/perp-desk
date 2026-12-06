@@ -159,8 +159,7 @@ def loads(text: str) -> Any:
 
 def _to_number(v: str, integer: bool) -> Any:
     s = v.strip().replace(",", "").replace("$", "").replace("_", "")
-    if s.endswith("%"):
-        s = s[:-1]
+    s = s.removesuffix("%")
     if not _NUM_RE.match(s):
         return v
     f = float(s)

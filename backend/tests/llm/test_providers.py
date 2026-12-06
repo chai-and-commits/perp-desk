@@ -189,3 +189,38 @@ def test_repr_never_contains_key():
     for llm in (GroqLLM("m", api_key=key), AnthropicLLM("claude-sonnet-5-5", api_key="sk-ant-" + key)):
         assert key not in repr(llm) and key not in str(llm)
         assert key not in repr(vars(llm))
+
+
+def test_groq_stream_collects_text_tools_and_usage():
+    def chunk(content=None, tcs=None, usage=None, choices=True):
+        return NS(choices=[NS(delta=NS(content=content, tool_calls=tcs))] if choices else [], usage=usage)
+    tc1 = NS(index=0, id="c1", function=NS(name="get_price", arguments='{"sym'))
+    tc2 = NS(index=0, id=None, function=NS(name=None, arguments='bol": "BTC"}'))
+    chunks = [chunk("Hel"), chunk("lo"), chunk(tcs=[tc1]), chunk(tcs=[tc2]),
+              chunk(choices=False, usage=NS(prompt_tokens=5, completion_tokens=3))]
+    client = FakeOpenAIClient([iter(chunks)])
+    items = list(GroqLLM("m", client=client).stream([{"role": "user", "content": "x"}]))
+    assert items[:2] == ["Hel", "lo"]
+    final = items[-1]
+    assert final.text == "Hello" and (final.tokens_in, final.tokens_out) == (5, 3)
+    assert final.tool_calls == [ToolCall("c1", "get_price", {"symbol": "BTC"})]
+
+
+def test_anthropic_stream():
+    final_msg = NS(content=[NS(type="text", text="ab")], usage=NS(input_tokens=10, output_tokens=2))
+
+    class S:
+        text_stream = iter(["a", "b"])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return final_msg
+
+    llm = AnthropicLLM("claude-sonnet-5-5", client=NS(messages=NS(stream=lambda **kw: S())), pricing=PRICING)
+    items = list(llm.stream([{"role": "user", "content": "x"}]))
+    assert items[:2] == ["a", "b"] and items[-1].text == "ab" and items[-1].cost_usd > 0

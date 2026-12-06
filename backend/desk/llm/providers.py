@@ -142,7 +142,7 @@ class BaseLLM:
                 return fn()
             except LLMUnavailable:
                 raise
-            except Exception as exc:  # noqa: BLE001 - classify below
+            except Exception as exc:
                 status = _status_of(exc)
                 if status in (401, 403):
                     raise LLMUnavailable(f"{self.provider}: authentication rejected ({status})") from exc
@@ -159,7 +159,7 @@ class BaseLLM:
                 try:
                     _log().warning("llm.retry", provider=self.provider, model=self.model, status=status,
                                    attempt=attempt + 1, delay_s=round(delay, 2), error=type(exc).__name__)
-                except Exception:  # logging must never break a call
+                except Exception:  # noqa: BLE001, S110 - logging must never break a call
                     pass
                 self._sleep(delay)
         raise LLMUnavailable(
@@ -177,7 +177,7 @@ class BaseLLM:
         total = LLMResult(text="", provider=self.provider, model=self.model, attempts=0)
         raw, errors = "", ""
         for _ in range(max_retries + 1):
-            res = self._with_retries(lambda: self._call(msgs, None, 2000, 0.0, True))
+            res = self._with_retries(lambda m=msgs: self._call(m, None, 2000, 0.0, True))
             total.attempts += 1
             total.tokens_in += res.tokens_in
             total.tokens_out += res.tokens_out
@@ -278,7 +278,7 @@ class OpenAICompatLLM(BaseLLM):
         if json_mode and self.supports_json_mode:
             try:
                 resp = client.chat.completions.create(**kw, response_format={"type": "json_object"})
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 if _status_of(exc) != 400:
                     raise
                 # model/endpoint without JSON mode (or json_validate_failed): fall back to plain text
@@ -436,8 +436,7 @@ class AnthropicLLM(BaseLLM):
         client = self._require_client()
         started = time.monotonic()
         with client.messages.stream(**self._kwargs(messages, tools, max_tokens)) as s:
-            for text in s.text_stream:
-                yield text
+            yield from s.text_stream
             final = s.get_final_message()
         yield self._from_message(final, started)
 
@@ -515,7 +514,7 @@ class FakeLLM(BaseLLM):
 
     def _result(self, item: str | LLMResult, messages: list[dict], started: float) -> LLMResult:
         if isinstance(item, LLMResult):
-            r = LLMResult(**{**item.__dict__})
+            r = LLMResult(**item.__dict__)
             r.provider, r.model = self.provider, self.model
             if not r.tokens_in and not r.tokens_out:
                 r.tokens_in, r.tokens_out = _approx_tokens(json.dumps(messages)), _approx_tokens(r.text)
