@@ -2,6 +2,23 @@
 
 Link: _pending_
 
+## What the recorded video shows
+Recorded on the **paper** venue with the free OpenRouter models (no funded testnet wallet was available in time).
+Paper uses the same risk gate, OMS, state machine and live Hyperliquid prices; only the final submit differs.
+
+| Required scene | In the video |
+|---|---|
+| Full run, analysis to fill | Yes: live agent pipeline on BTC, PM resizes, approval, fill (paper) |
+| Approval | Yes: size edited, gate re-checked 14/14, approved |
+| Gate rejection | Yes: ETH $5,000 rejected, shown in History → audit log |
+| Kill switch | Yes: engaged from the UI, open order cancelled, CLI order blocked, re-armed |
+| Chat reading and acting | Yes: exposure and funding answered from tools; "cut BTC in half" → confirm card → filled |
+| Restart that reconciles | Not recorded. Startup reconcile and `python -m desk.cli.reconcile` are covered by tests |
+| Free ↔ paid model switch | Yes: Admin, header updates live |
+| Mainnet lock holding | Yes: red LOCKED banner; CLI order refused on `mainnet_lock` |
+
+Testnet signing was verified separately; see [TESTNET_EVIDENCE.md](TESTNET_EVIDENCE.md).
+
 ## Model-call budget (free tier: 50 OpenRouter requests a day)
 Only three scenes call a model. Everything else is plain code and costs nothing.
 
