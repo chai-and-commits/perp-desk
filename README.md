@@ -8,7 +8,7 @@ A small multi-agent perp trading desk on **Hyperliquid**:
 
 The model tier (free or paid) and the network (paper, testnet or mainnet) are settings, not code changes.
 
-Deliverables: [DECISIONS.md](DECISIONS.md) · [Results](docs/RESULTS.md) · [Testnet evidence](docs/TESTNET_EVIDENCE.md) · [Demo video](docs/DEMO.md) · [API contract](docs/API.md)
+Deliverables: [DECISIONS.md](DECISIONS.md) · [Results](docs/RESULTS.md) · [Testnet evidence](docs/TESTNET_EVIDENCE.md) · [Demo video](https://drive.google.com/drive/folders/1LUWZ54Gz8P8ftF6J2KI9SujQ58xN4I3Z?usp=sharing) ([shot list](docs/DEMO.md)) · [API contract](docs/API.md)
 
 ## Quick start (paper venue, free model, no venue key, no paid key)
 
