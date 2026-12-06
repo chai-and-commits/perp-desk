@@ -3,11 +3,15 @@
 #        trader, risk_aggressive, risk_neutral, risk_conservative, portfolio_manager, copilot
 profiles:
   free:  # OpenRouter free models (Groq blocks some regions; free_groq below is the same desk on Groq)
-    default: {provider: openrouter, model: "nvidia/nemotron-3-ultra-550b-a55b:free"}
+    # Nemotron reasons before answering and that counts against max_tokens: keep reasoning low and give
+    # replies room, or JSON gets cut off and retried (each retry is one of the 50 free requests a day).
+    default: {provider: openrouter, model: "nvidia/nemotron-3-ultra-550b-a55b:free",
+              extra_body: {reasoning: {effort: low}}, min_max_tokens: 8000}
     roles:
-      market_analyst: {provider: openrouter, model: "nvidia/nemotron-3.5-lightning:free"}
-      derivatives_analyst: {provider: openrouter, model: "nvidia/nemotron-3.5-lightning:free"}
-      news_analyst: {provider: openrouter, model: "nvidia/nemotron-3.5-lightning:free"}
+      market_analyst: &or_fast {provider: openrouter, model: "nvidia/nemotron-3.5-lightning:free",
+                                extra_body: {reasoning: {effort: low}}, min_max_tokens: 8000}
+      derivatives_analyst: *or_fast
+      news_analyst: *or_fast
     budget_usd_per_run: 0.0
     budget_tokens_per_run: 120000
   free_groq:

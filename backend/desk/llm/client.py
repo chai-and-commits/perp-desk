@@ -90,7 +90,8 @@ def for_role(role: str, profile: str | None = None, models: dict | None = None) 
         return GroqLLM(model, api_key=_secret("groq_api_key"), pricing=pricing)
     if provider == "openrouter":
         return OpenAICompatLLM(model, base_url=entry.get("base_url") or OPENROUTER_URL,
-                               api_key=_secret("openrouter_api_key"), pricing=pricing, provider="openrouter")
+                               api_key=_secret("openrouter_api_key"), pricing=pricing, provider="openrouter",
+                               extra_body=entry.get("extra_body"), min_max_tokens=entry.get("min_max_tokens"))
     if provider == "anthropic":
         return AnthropicLLM(model, api_key=_secret("anthropic_api_key"), pricing=pricing,
                             effort=entry.get("effort"))

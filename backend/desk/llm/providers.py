@@ -261,10 +261,16 @@ class OpenAICompatLLM(BaseLLM):
     supports_json_mode = True
 
     def __init__(self, model: str, base_url: str, api_key: str | None = None, pricing: Pricing | None = None,
-                 client: Any = None, provider: str | None = None, **kw):
+                 client: Any = None, provider: str | None = None, extra_body: dict | None = None,
+                 min_max_tokens: int | None = None, **kw):
         super().__init__(model, pricing, **kw)
         if provider:
             self.provider = provider
+        # extra_body: provider-specific request fields from models.yaml, e.g. OpenRouter's
+        # {"reasoning": {"effort": "low"}}. min_max_tokens: floor for max_tokens, for models whose hidden
+        # reasoning counts against the output limit.
+        self.extra_body = extra_body or None
+        self.min_max_tokens = min_max_tokens
         self.base_url = base_url
         self._missing_key = client is None and not api_key
         if client is None and api_key:
@@ -278,8 +284,12 @@ class OpenAICompatLLM(BaseLLM):
         return self._client
 
     def _kwargs(self, messages, tools, max_tokens, temperature) -> dict:
+        if self.min_max_tokens:
+            max_tokens = max(max_tokens, self.min_max_tokens)
         kw: dict[str, Any] = {"model": self.model, "messages": messages, "max_tokens": max_tokens,
                               "temperature": temperature}
+        if self.extra_body:
+            kw["extra_body"] = self.extra_body
         if tools:
             kw["tools"] = _openai_tools(tools)
         return kw

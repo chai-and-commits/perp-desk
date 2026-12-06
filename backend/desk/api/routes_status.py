@@ -19,7 +19,7 @@ def _llm_provider_ok() -> bool:
         prof = settings.models_yaml()["profiles"][settings.active_model_profile()]
         providers = {prof["default"]["provider"]} | {r["provider"] for r in (prof.get("roles") or {}).values()}
         e = settings.env()
-        keys = {"groq": e.groq_api_key, "anthropic": e.anthropic_api_key}
+        keys = {"groq": e.groq_api_key, "openrouter": e.openrouter_api_key, "anthropic": e.anthropic_api_key}
         return all(keys.get(p) is not None and keys[p].get_secret_value() for p in providers)
     except Exception:
         return False
