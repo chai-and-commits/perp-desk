@@ -62,7 +62,7 @@ def ensure_database() -> None:
 
     url = make_url(database_url())
     name = url.database
-    admin = create_engine(url.set(database="desk"), isolation_level="AUTOCOMMIT")
+    admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")  # always exists
     try:
         with admin.connect() as c:
             if not c.execute(text("SELECT 1 FROM pg_database WHERE datname = :n"), {"n": name}).first():
