@@ -14,7 +14,7 @@ export default function ChopScore({ chop }: { chop: unknown }) {
     );
   }
   const c = chop as O;
-  const score = typeof c.score === "number" ? c.score : Number(c.score);
+  const score = typeof c.score === "number" ? c.score : c.score == null ? NaN : Number(c.score);
   const label = typeof c.label === "string" ? c.label : null;
   const comps = (c.components ?? c.inputs ?? {}) as O;
   const entries = Object.entries(comps).filter(([, v]) => typeof v !== "object" || v === null);
