@@ -25,7 +25,7 @@ class MinNotionalError(ValueError):
     """Order value is below the venue minimum."""
 
 
-def _d(x: float | int | str | Decimal) -> Decimal:
+def _d(x: float | str | Decimal) -> Decimal:
     # str() of a float is its shortest round-trip repr, so Decimal(str(0.1)) == Decimal("0.1")
     return x if isinstance(x, Decimal) else Decimal(str(x))
 
