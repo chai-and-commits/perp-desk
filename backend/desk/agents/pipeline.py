@@ -64,7 +64,13 @@ def _pm_memory(symbol: str, as_of: datetime) -> list[dict]:
     except ImportError:
         return []
     try:
-        return pm_memory(symbol, as_of, n=10)
+        mem = pm_memory(symbol, as_of, n=10)
+    except Exception:
+        return []
+    if isinstance(mem, dict):  # memory returns {decisions, summary}; the prompt takes a list of lines
+        return ([{"summary": mem["summary"]}] if mem.get("summary") else []) + list(mem.get("decisions") or [])
+    try:
+        return list(mem)
     except Exception:
         return []
 

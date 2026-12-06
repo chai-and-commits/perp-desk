@@ -370,6 +370,11 @@ def submit_intent(intent_id: UUID, gate_result: GateResult, notional_usd: float 
         raise OMSError(f"notional {intent.notional_usd} rounds to zero size at {ref_px}")
     limit_px = rnd.round_price(intent.limit_price, szd, intent.side.value) if intent.limit_price else None
     md_ts = gate_result.md_ts
+    if not intent.reduce_only and hasattr(venue, "set_leverage"):
+        try:  # Hyperliquid applies it before the next entry; paper ignores leverage
+            venue.set_leverage(intent.symbol, intent.leverage)
+        except Exception as e:
+            log.warning("oms.set_leverage_failed", network=network, symbol=intent.symbol, error=str(e))
 
     entry_id = orders.create_order(
         network=network, client_order_id=_cloid_for(intent_id, "entry"),
