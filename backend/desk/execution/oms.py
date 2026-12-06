@@ -602,7 +602,32 @@ def reduce_position(network: str, symbol: str, fraction: float, actor: str, orig
     if not result.passed:
         return _gate_rejected(row, result)
     _set_status(intent_id, "approved", approved_by=actor, approved_at=_now())
-    return submit_intent(intent_id, result, actor=actor, size=size)
+    out = submit_intent(intent_id, result, actor=actor, size=size)
+    try:
+        if not any(p.symbol == symbol and p.size for p in venue.account().positions):
+            cancel_protective_orders(network, symbol, actor)
+    except Exception as e:  # the close itself succeeded; a leftover reduce-only stop cannot open a position
+        log.warning("oms.cancel_protective_failed", network=network, symbol=symbol, error=str(e))
+    return out
+
+
+def cancel_protective_orders(network: str, symbol: str, actor: str) -> int:
+    """After a position is closed, cancel its resting stop / take-profit so nothing is left on the book."""
+    from desk.db import fetch_all
+
+    venue = _venue(network)
+    rows = fetch_all("SELECT id, client_order_id FROM orders WHERE network = :n AND symbol = :s"
+                     " AND kind IN ('stop', 'take_profit') AND state IN ('submitted', 'acknowledged')",
+                     {"n": network, "s": symbol})
+    for r in rows:
+        try:
+            venue.cancel(symbol, r["client_order_id"])
+            orders.transition(r["id"], "cancelled", error=f"position closed by {actor}")
+        except Exception as e:
+            log.warning("order.cancel_protective_failed", network=network, order_id=str(r["id"]), error=str(e))
+    if rows:
+        _audit(network, actor, "orders.cancel_protective", {"symbol": symbol, "count": len(rows)})
+    return len(rows)
 
 
 def cancel_all_orders(network: str, actor: str) -> int:
