@@ -29,7 +29,7 @@ from desk.execution.venue import (
     VenuePosition,
 )
 from desk.log import get_logger
-from desk.settings import load_venue_keys, network_config
+from desk.settings import load_venue_keys, network_config, venue_address
 from desk.types import Network
 
 DEFAULT_TIMEOUT_S = 10.0
@@ -105,7 +105,7 @@ class HyperliquidVenue:
         self.base_url = self._cfg.api_url
         self._timeout = timeout
         self._keys = load_venue_keys(network)   # ONLY this network's keys
-        self.address: str | None = self._keys.account_address if self._keys else address
+        self.address: str | None = self._keys.account_address if self._keys else (address or venue_address(network))
         self._info = info
         self._exchange = exchange
         self._rules: dict[str, AssetRules] | None = None

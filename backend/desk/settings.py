@@ -138,6 +138,14 @@ def load_venue_keys(network: Network) -> VenueKeys | None:
     return VenueKeys(network=network, account_address=addr, agent_private_key=SecretStr(key))
 
 
+def venue_address(network: Network) -> str | None:
+    """Public account address for read-only access (no signing) when only the address is configured."""
+    if network == "paper":
+        return None
+    name = f"HL_{network.upper()}_ACCOUNT_ADDRESS"
+    return os.environ.get(name) or _dotenv_value(name)
+
+
 def _dotenv_value(name: str) -> str | None:
     path = ROOT / ".env"
     if not path.exists():
