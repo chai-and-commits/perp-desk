@@ -1,5 +1,7 @@
 """Background worker: python -m desk.cli.worker
 
+On start it loads DESK_AUTO_BACKFILL_DAYS (default 30, 0 = off) of history in the background, so a bare
+`docker compose up` has data without a manual backfill (idempotent: a restart only fetches what is missing).
 Runs the WS feed, RSS ingestion, feed-health refresh (10s), candle + funding refresh (10 min), and (when
 importable) decision scoring (5 min) and execution sync (5s). The execution sync reads the active
 network on every tick, so an operator network switch takes effect without a restart. Graceful shutdown on SIGINT/SIGTERM.
@@ -8,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import signal
 from typing import Any, Callable
 
@@ -32,6 +35,24 @@ async def periodic(name: str, interval_s: float, fn: Callable[[], Any], stop: as
             await asyncio.wait_for(stop.wait(), timeout=interval_s)
         except asyncio.TimeoutError:
             pass
+
+
+def _initial_backfill(coins: list[str], days: float) -> None:
+    from desk.data.backfill import run_backfill
+
+    log.info("worker.initial_backfill.start", days=days, coins=coins)
+    try:
+        run_backfill(coins, days=days)
+        log.info("worker.initial_backfill.done", days=days)
+    except Exception as e:  # never fatal: the 10 min refresh and a manual backfill still work
+        log.warning("worker.initial_backfill.failed", error=repr(e))
+
+
+def _auto_backfill_days() -> float:
+    try:
+        return max(0.0, float(os.environ.get("DESK_AUTO_BACKFILL_DAYS", "30")))
+    except ValueError:
+        return 30.0
 
 
 def _sync_active_network() -> Any:
@@ -91,6 +112,9 @@ async def main() -> None:
         asyncio.create_task(periodic("history_refresh", 600, lambda: refresh_recent(coins), stop),
                             name="history_refresh"),
     ]
+    days = _auto_backfill_days()
+    if days > 0:
+        tasks.append(asyncio.create_task(asyncio.to_thread(_initial_backfill, coins, days), name="initial_backfill"))
     for name, every, fn in _optional_tasks():
         tasks.append(asyncio.create_task(periodic(name, every, fn, stop), name=name))
 

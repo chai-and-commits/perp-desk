@@ -48,6 +48,13 @@ services:
       DATABASE_URL: postgresql+psycopg://desk:desk@db:5432/desk
       DESK_NETWORK: ${DESK_NETWORK:-paper}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      # history loaded in the background on start, so a bare `docker compose up` has data (0 = off)
+      DESK_AUTO_BACKFILL_DAYS: ${DESK_AUTO_BACKFILL_DAYS:-30}
+      # fill sync reads the active venue account (only the active network's keys are loaded)
+      HL_TESTNET_ACCOUNT_ADDRESS: ${HL_TESTNET_ACCOUNT_ADDRESS:-}
+      HL_TESTNET_AGENT_PRIVATE_KEY: ${HL_TESTNET_AGENT_PRIVATE_KEY:-}
+      HL_MAINNET_ACCOUNT_ADDRESS: ${HL_MAINNET_ACCOUNT_ADDRESS:-}
+      HL_MAINNET_AGENT_PRIVATE_KEY: ${HL_MAINNET_AGENT_PRIVATE_KEY:-}
     depends_on:
       db: {condition: service_healthy}
 
