@@ -36,7 +36,7 @@ export function ShellProvider({ children, enabled = true }: { children: ReactNod
   useEffect(() => {
     if (!enabled) return;
     refreshStatus();
-    const t = setInterval(refreshStatus, 5000);
+    const t = setInterval(refreshStatus, 2000);
     return () => clearInterval(t);
   }, [enabled, refreshStatus]);
 

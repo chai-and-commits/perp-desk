@@ -1,4 +1,5 @@
 "use client";
+import { useShell } from "@/components/shell/ShellContext";
 import { useState, type ReactNode } from "react";
 import { post } from "@/lib/api";
 import type { DeskStatus, Network } from "@/lib/types";
@@ -36,7 +37,10 @@ async function run(fn: () => Promise<unknown>, ok: string, set: (r: Result) => v
 }
 
 export function AdminScreen() {
-  const st = useApi<DeskStatus>("/status");
+  const api = useApi<DeskStatus>("/status");
+  const shell = useShell();
+  // refresh this panel AND the header status bar after any admin change
+  const st = { ...api, reload: () => { api.reload(); shell.refreshStatus(); } };
   const lim = useApi<unknown>("/limits");
   const s = st.data;
   return (
