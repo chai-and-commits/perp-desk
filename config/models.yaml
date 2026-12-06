@@ -3,7 +3,7 @@
 #        trader, risk_aggressive, risk_neutral, risk_conservative, portfolio_manager, copilot
 profiles:
   free:  # OpenRouter free models (Groq blocks some regions; free_groq below is the same desk on Groq)
-    default: {provider: openrouter, model: "google/gemma-4-31b-it:free"}
+    default: {provider: openrouter, model: "nvidia/nemotron-3-ultra-550b-a55b:free"}
     roles:
       market_analyst: {provider: openrouter, model: "nvidia/nemotron-3.5-lightning:free"}
       derivatives_analyst: {provider: openrouter, model: "nvidia/nemotron-3.5-lightning:free"}
@@ -27,7 +27,7 @@ profiles:
 # USD per 1M tokens. Free tier is 0. Keep in sync with provider pricing pages.
 pricing:
   groq/llama-3.3-70b-versatile: {input: 0.0, output: 0.0}
-  "openrouter/google/gemma-4-31b-it:free": {input: 0.0, output: 0.0}
+  "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {input: 0.0, output: 0.0}
   "openrouter/nvidia/nemotron-3.5-lightning:free": {input: 0.0, output: 0.0}
   groq/llama-3.1-8b-instant: {input: 0.0, output: 0.0}
   anthropic/claude-sonnet-5-5: {input: 2.0, output: 10.0}
