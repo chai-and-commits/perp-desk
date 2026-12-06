@@ -5,6 +5,7 @@ dependency is attached at router-include time, so a new route cannot forget it.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -68,7 +69,21 @@ async def lifespan(app: FastAPI):
         log.error("api.migrate_failed", error=str(e))
     if os.environ.get("DESK_API_SKIP_STARTUP_SYNC") != "1":
         threading.Thread(target=_startup_reconcile, name="startup-reconcile", daemon=True).start()
-    yield
+    # the worker publishes fill / order.update in its own process; bring them onto this process's bus
+    listener = None
+    if os.environ.get("DESK_EVENTS_PG", "1") != "0":
+        from desk.events import listen
+
+        listener = asyncio.create_task(listen(), name="desk-events-listen")
+    try:
+        yield
+    finally:
+        if listener is not None:
+            listener.cancel()
+            try:
+                await listener
+            except asyncio.CancelledError:
+                pass
 
 
 def create_app() -> FastAPI:

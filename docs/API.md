@@ -28,8 +28,11 @@ Security notes:
 
 ## Global stream
 - `GET /api/stream` → **SSE** of all DeskEvents (order.update, fill, kill_switch, feed.status, alert, run.*)
-  - Known gap: the event bus is in-process, so `fill` / `order.update` published by the worker's fill sync
-    do not reach this stream (it would need Postgres LISTEN/NOTIFY). The UI also polls orders and fills.
+  - Events published in the worker (fill sync's `fill` / `order.update`) reach this stream over Postgres
+    LISTEN/NOTIFY: `desk.events.publish()` also sends `pg_notify('desk_events', ...)` and the API lifespan runs
+    a listener that re-publishes locally (skipping its own notifications, so no double delivery). Events over
+    the 8KB NOTIFY limit go through the `event_overflow` table. Best effort: events sent while the listener is
+    reconnecting are lost, so the UI still polls orders and fills. `DESK_EVENTS_PG=0` turns the transport off.
 
 ## Approvals (C3/C5 ticket)
 - `GET /api/approvals` → `[{intent, evidence, gate: {passed, checks:[{name,passed,detail,limit,value}]}, run_id}]` (status = pending_approval)
