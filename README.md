@@ -10,17 +10,68 @@ The model tier (free or paid) and the network (paper, testnet or mainnet) are se
 
 Deliverables: [DECISIONS.md](DECISIONS.md) · [Results](docs/RESULTS.md) · [Testnet evidence](docs/TESTNET_EVIDENCE.md) · [Demo video](https://drive.google.com/drive/folders/1LUWZ54Gz8P8ftF6J2KI9SujQ58xN4I3Z?usp=sharing) ([shot list](docs/DEMO.md)) · [API contract](docs/API.md)
 
-## Quick start (paper venue, free model, no venue key, no paid key)
+## Quick start
+
+**Requirements:** Docker Desktop, running ([Mac](https://docs.docker.com/desktop/setup/install/mac-install/) ·
+[Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [Linux](https://docs.docker.com/engine/install/)),
+and about 3 GB of disk. Nothing else: Python, Node and Postgres run inside the containers. On Windows, run the
+commands below in a WSL terminal (Docker Desktop → Settings → Resources → WSL integration on).
+
+### Option A: one command (recommended)
 
 ```bash
-cp .env.example .env          # add OPENROUTER_API_KEY (free at openrouter.ai) for agent runs and chat
-docker compose up --build     # Postgres :5433, API :8000, worker, web :3000
-docker compose exec api python -m desk.cli.backfill --days 30   # 30d candles + funding, BTC/ETH/SOL
+git clone https://github.com/chai-and-commits/perp-desk.git && cd perp-desk
+./setup.sh
 ```
 
-Open http://localhost:3000 and log in with `DESK_ADMIN_USER` / `DESK_ADMIN_PASSWORD` from `.env`.
-Without an LLM key everything except LLM runs and chat still works: data, desk, gate, kill switch and
-paper trading.
+`setup.sh` asks two or three questions and does the rest:
+1. Checks Docker. If it is missing, it gives the install link for your OS (or installs it, if you agree).
+2. Writes `.env`: a random admin password and session secret, your LLM key, and the network.
+3. Builds and starts Postgres, the API, the worker and the web app.
+4. Loads 30 days of candles and funding for BTC, ETH and SOL from Hyperliquid (public data, no key).
+5. On testnet, runs a read-only check of your Hyperliquid account.
+6. Prints the URL and the login.
+
+Then open http://localhost:3000. `./setup.sh --yes` skips the questions (paper, free model, and
+`OPENROUTER_API_KEY` from your shell if it is set). Running it again is safe.
+
+### Option B: manual, `docker compose up`
+
+If the script does not suit your machine, these are the only steps:
+
+```bash
+git clone https://github.com/chai-and-commits/perp-desk.git && cd perp-desk
+cp .env.example .env          # optional: set OPENROUTER_API_KEY for agent runs and chat
+docker compose up --build     # Postgres :5433, API :8000, worker, web :3000
+```
+
+Open http://localhost:3000 and log in with `admin` / `change-me` (from `.env`). This runs on the paper venue
+and the free model with no paid key and no venue key. The worker loads the last 30 days of history by itself
+on first start (about 30 seconds; `DESK_AUTO_BACKFILL_DAYS` changes it). To load it by hand instead:
+`docker compose exec api python -m desk.cli.backfill --days 30`.
+
+For testnet by hand: set `DESK_NETWORK=testnet`, the two `HL_TESTNET_*` keys, and a real
+`DESK_ADMIN_PASSWORD` and `DESK_SESSION_SECRET` in `.env` (the API refuses the placeholders off paper),
+then `docker compose up -d` and `docker compose exec api python -m desk.cli.venue_check --network testnet`.
+
+### What you need to bring
+| | Needed? |
+|---|---|
+| LLM key | Only for agent runs and the chat. A free OpenRouter key: https://openrouter.ai/settings/keys. Without it, data, desk, gate, kill switch and paper trading still work. |
+| Hyperliquid account | **No, for paper** (the default): a simulated venue on live Hyperliquid prices. **Yes, for testnet**: an account address and an API (agent) wallet key from app.hyperliquid-testnet.xyz → More → API, plus test USDC from its faucet. The main wallet key is never used. |
+| Anthropic key | Only for the paid model profile. |
+
+On a fresh install the chop score shows a dash for the first 24 hours: it needs open interest from 24 hours ago,
+which the worker starts recording on first start.
+
+### If something goes wrong
+| Symptom | Fix |
+|---|---|
+| `Cannot connect to the Docker daemon` | Start Docker Desktop and wait until it says running. |
+| `port is already allocated` (3000, 8000 or 5433) | Stop whatever uses that port, then run again. |
+| Login fails with "origin not allowed" | You opened the app on another host or port: add it to `DESK_ALLOWED_ORIGINS` in `.env`, then `docker compose up -d`. |
+| Agent run fails at once | No LLM key, or the free model's daily limit: set `OPENROUTER_API_KEY` in `.env`, then `docker compose up -d`. |
+| Anything else | `docker compose logs -f api worker web`. `docker compose down -v` resets everything, including data. |
 
 ### Local development
 ```bash
