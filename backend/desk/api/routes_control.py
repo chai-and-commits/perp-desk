@@ -6,9 +6,9 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from desk import settings
 from desk.api.auth import require_user
 from desk.api.deps import actor_for, audit_api, call, jsonable, need_attr, network
-from desk import settings
 
 router = APIRouter(prefix="/api", tags=["control"])
 

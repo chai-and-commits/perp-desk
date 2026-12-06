@@ -1,7 +1,7 @@
 """Approvals ticket, desk view (account/positions), orders, fills, reduce position."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -137,7 +137,7 @@ def desk() -> dict:
         return jsonable({
             "network": net, "equity_usd": acct.equity_usd, "margin_used": acct.margin_used,
             "positions": [_position_view(jsonable(p)) for p in acct.positions if float(p.size) != 0],
-            "open_orders": orders, "stale": False, "as_of": datetime.now(timezone.utc),
+            "open_orders": orders, "stale": False, "as_of": datetime.now(UTC),
         })
     except Exception as e:  # venue down / module missing: fall back to the last stored snapshot
         log.warning("api.desk_venue_failed", error=str(e), network=net)
@@ -194,7 +194,7 @@ def fills(since: datetime | None = None, limit: int = Query(default=200, ge=1, l
     params: dict = {"n": network(), "lim": limit}
     if since:
         sql += " AND ts >= :since"
-        params["since"] = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+        params["since"] = since if since.tzinfo else since.replace(tzinfo=UTC)
     return jsonable(fetch_all(sql + " ORDER BY ts DESC LIMIT :lim", params))
 
 

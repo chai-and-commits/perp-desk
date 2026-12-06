@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import AsyncIterator
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,7 +13,7 @@ from sse_starlette.sse import EventSourceResponse
 from starlette.concurrency import run_in_threadpool
 
 from desk.api.auth import require_user
-from desk.api.deps import audit_api, actor_for, call, jsonable, need_attr, network
+from desk.api.deps import actor_for, audit_api, call, jsonable, need_attr, network
 from desk.api.routes_status import check_symbol
 from desk.db import fetch_all, fetch_one
 

@@ -1,13 +1,13 @@
 """Health, status bar, limits, data health and as-of market data."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query
 
+from desk import settings
 from desk.api.deps import jsonable, network
 from desk.db import fetch_all, fetch_one
-from desk import settings
 
 public_router = APIRouter(prefix="/api", tags=["status"])
 router = APIRouter(prefix="/api", tags=["status"])
@@ -101,8 +101,8 @@ def data_health() -> dict:
 
 def _parse_as_of(as_of: datetime | None) -> datetime:
     if as_of is None:
-        return datetime.now(timezone.utc)
-    return as_of if as_of.tzinfo else as_of.replace(tzinfo=timezone.utc)
+        return datetime.now(UTC)
+    return as_of if as_of.tzinfo else as_of.replace(tzinfo=UTC)
 
 
 def check_symbol(symbol: str) -> str:

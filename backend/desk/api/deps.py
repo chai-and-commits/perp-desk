@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import importlib
-from datetime import date, datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -23,7 +24,7 @@ def jsonable(obj: Any) -> Any:
         return float(obj)
     if isinstance(obj, datetime):
         if obj.tzinfo is not None:
-            obj = obj.astimezone(timezone.utc)
+            obj = obj.astimezone(UTC)
         return obj.isoformat()
     if isinstance(obj, date):
         return obj.isoformat()
@@ -69,7 +70,7 @@ def call(fn: Callable, *args: Any, **kwargs: Any) -> Any:
         raise
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e) or "forbidden") from e
-    except (LookupError,) as e:
+    except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e) or "not found") from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e) or "invalid request") from e
