@@ -195,3 +195,28 @@ def test_incomplete_candle_not_stored(clean):
     run(FakeHL(), days=1)
     row = fetch_one("SELECT max(close_time) AS t FROM candles WHERE symbol = :s", {"s": SYMS[0]})
     assert row["t"] < NOW
+
+
+@pytest.mark.db
+def test_backfill_replaces_partial_ws_candle(clean):
+    """A candle the WS feed stored while still open is corrected once backfill sees it closed."""
+    from desk.data.backfill import ms_to_dt, refresh_recent
+    from desk.db import execute, fetch_one
+
+    run(FakeHL(), days=1)
+    last_open = NOW_MS // HOUR * HOUR - HOUR
+    # the WS feed upserts the still-open next candle with partial values...
+    partial_open = last_open + HOUR
+    execute("INSERT INTO candles (symbol, interval, open_time, close_time, open, high, low, close, volume) "
+            "VALUES (:s, '1h', :o, :c, 1, 1, 1, 1, 0.1)",
+            {"s": SYMS[0], "o": ms_to_dt(partial_open), "c": ms_to_dt(partial_open + HOUR - 1)})
+    # ...then the worker restarts; an hour later the history refresh runs
+    later = datetime.fromtimestamp((NOW_MS + HOUR) / 1000, tz=UTC)
+    jobs = refresh_recent(SYMS, rest=make_rest(FakeHL()), now=later)
+    row = fetch_one("SELECT close, volume FROM candles WHERE symbol=:s AND open_time=:o",
+                    {"s": SYMS[0], "o": ms_to_dt(partial_open)})
+    px = 100 + (partial_open // HOUR) % 7
+    assert float(row["close"]) == px and float(row["volume"]) == 12.5
+    assert {j["job"] for j in jobs} == {"candles:1h", "funding"}
+    # identical rows are not rewritten on a rerun
+    assert all(j["inserted"] == 0 for j in refresh_recent(SYMS, rest=make_rest(FakeHL()), now=later))

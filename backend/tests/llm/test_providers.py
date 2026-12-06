@@ -224,3 +224,27 @@ def test_anthropic_stream():
     llm = AnthropicLLM("claude-sonnet-5-5", client=NS(messages=NS(stream=lambda **kw: S())), pricing=PRICING)
     items = list(llm.stream([{"role": "user", "content": "x"}]))
     assert items[:2] == ["a", "b"] and items[-1].text == "ab" and items[-1].cost_usd > 0
+
+
+def test_structured_rejects_truncated_output_and_reprompts():
+    # cut off mid-number: "40" arrived as "4"; bracket auto-closing would make that a valid, wrong value
+    llm = FakeLLM([
+        LLMResult(text='{"symbol": "BTC", "side": "long", "size_usd": 4', stop_reason="length"),
+        '{"symbol": "BTC", "side": "long", "size_usd": 40}',
+    ])
+    obj, res = llm.structured([{"role": "user", "content": "propose"}], Proposal)
+    assert obj.size_usd == 40.0 and res.attempts == 2
+    assert "cut off" in llm.calls[1][-1]["content"]
+
+
+def test_structured_never_closes_brackets_of_cut_off_json():
+    llm = FakeLLM(['{"symbol": "BTC", "side": "long", "size_usd": 4'])  # no stop_reason reported
+    with pytest.raises(StructuredOutputError):
+        llm.structured([{"role": "user", "content": "x"}], Proposal, max_retries=0)
+
+
+def test_providers_report_stop_reason():
+    resp = _chat_response('{"a": 1')
+    resp.choices[0].finish_reason = "length"
+    llm = GroqLLM("llama-3.3-70b-versatile", client=FakeOpenAIClient([resp]), pricing=PRICING)
+    assert llm.complete([{"role": "user", "content": "x"}]).stop_reason == "length"

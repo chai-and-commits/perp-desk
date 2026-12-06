@@ -1,13 +1,14 @@
 """C1 historical backfill: candles + funding from Hyperliquid mainnet (public) into Postgres.
 
 Guarantees
-- Idempotent: rows go in with INSERT ... ON CONFLICT DO NOTHING on the natural keys, so a rerun of the
-  same window yields identical row counts.
+- Idempotent: rows go in with INSERT ... ON CONFLICT on the natural keys, so a rerun of the
+  same window yields identical row counts. Funding conflicts are ignored; a candle conflict updates the
+  row only when its values differ (fixes a partial candle the WS feed stored before the hour closed).
 - Resumable: each page is inserted and backfill_progress.cursor_ts advanced in ONE transaction, so a
   crash loses at most the page in flight. A rerun resumes from the cursor when the stored data already
   covers the head of the requested window; otherwise (first run, or a wider --days) it starts at the
-  window start. Either way pages overlap safely thanks to ON CONFLICT DO NOTHING.
-- Only closed candles are stored (close time < now), so a stored row never changes later.
+  window start. Either way pages overlap safely thanks to ON CONFLICT.
+- Only closed candles are written here (close time < now).
 - After backfill, gap detection compares stored rows to the expected cadence and writes data_gaps
   rows; previously open gaps that are now filled get resolved_at set.
 """
@@ -80,7 +81,14 @@ def _insert_candles(conn, symbol: str, interval: str, raw: list[dict], lo: int, 
     return conn.execute(text(
         "INSERT INTO candles (symbol, interval, open_time, close_time, open, high, low, close, volume) "
         "VALUES (:sym, :i, :ot, :ct, :o, :h, :l, :c, :v) "
-        "ON CONFLICT (symbol, interval, open_time) DO NOTHING"
+        # Only closed candles reach here. A row the WS feed stored while the candle was still open
+        # (partial high/low/close) is overwritten with the final REST values; identical rows are left alone.
+        "ON CONFLICT (symbol, interval, open_time) DO UPDATE SET close_time = EXCLUDED.close_time, "
+        "open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close, "
+        "volume = EXCLUDED.volume "
+        "WHERE (candles.close_time, candles.open, candles.high, candles.low, candles.close, candles.volume) "
+        "IS DISTINCT FROM (EXCLUDED.close_time, EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, "
+        "EXCLUDED.volume)"
     ), rows).rowcount
 
 
@@ -266,6 +274,27 @@ def row_counts(symbols: Iterable[str], interval: str = "1h") -> dict[str, dict[s
                        "AND symbol = ANY(:s) AND dataset IN (:c, 'funding') GROUP BY symbol",
                        {"s": syms, "c": candles_job(interval)}):
         out["data_gaps_open"][r["symbol"]] = r["n"]
+    return out
+
+
+def refresh_recent(symbols: Iterable[str], interval: str = "1h", *, rest: HLRest | None = None,
+                   now: datetime | None = None) -> list[dict]:
+    """Worker task: pull newly closed candles and new funding prints for the last day.
+
+    Resumes from the stored cursors, so a normal tick fetches only the latest hour. Closed candles replace
+    any partial row the WS feed left behind.
+    """
+    now_ms = dt_to_ms(now or datetime.now(UTC))
+    own = rest is None
+    rest = rest or HLRest()
+    out: list[dict] = []
+    try:
+        for sym in symbols:
+            out.append(backfill_candles(rest, sym, interval, 1, now_ms))
+            out.append(backfill_funding(rest, sym, 1, now_ms))
+    finally:
+        if own:
+            rest.close()
     return out
 
 

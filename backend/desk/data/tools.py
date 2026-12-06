@@ -172,6 +172,10 @@ def get_news(as_of: datetime, limit: int = 20, symbol: str | None = None) -> lis
 
 
 # ---------------- feature helpers ----------------
+_HOUR = timedelta(hours=1)
+FUNDING_STALE = timedelta(hours=2)  # funding prints hourly
+OI_PAST_MAX_AGE = timedelta(hours=3)  # same bound chop uses for its OI lookback
+
 def _src(rows: list[dict]) -> list[dict]:
     return [r["source"] for r in rows]
 
@@ -180,8 +184,9 @@ def realized_vol(symbol: str, as_of: datetime, hours: int = 24) -> dict:
     """Stdev of hourly log returns over `hours`, annualised (sqrt(8760)). value=None if <2 returns."""
     as_of = _check_as_of(as_of)
     c = get_candles(symbol, as_of, "1h", hours + 1)
-    closes = [x["close"] for x in c]
-    rets = [math.log(b / a) for a, b in zip(closes, closes[1:]) if a > 0 and b > 0]
+    # only adjacent hours: a missing candle must not turn a 2h move into one "hourly" return
+    rets = [math.log(b["close"] / a["close"]) for a, b in zip(c, c[1:])
+            if a["close"] > 0 and b["close"] > 0 and b["close_time"] - a["close_time"] == _HOUR]
     if len(rets) < 2:
         return {"value": None, "hourly_std": None, "n": len(rets), "sources": _src(c)}
     sd = statistics.stdev(rets)
@@ -197,7 +202,12 @@ def returns(symbol: str, as_of: datetime, hours: Sequence[int] = (1, 4, 24)) -> 
         if len(c) < h + 1:
             out[h] = {"value": None, "sources": _src(c[-1:])}
             continue
-        a, b = c[-1 - h], c[-1]
+        b = c[-1]
+        target = b["close_time"] - timedelta(hours=h)
+        a = next((x for x in c if x["close_time"] == target), None)
+        if a is None:  # the candle exactly h hours back is missing: no made-up 25h "24h return"
+            out[h] = {"value": None, "sources": [b["source"]]}
+            continue
         out[h] = {"value": (b["close"] / a["close"] - 1) * 100 if a["close"] else None,
                   "sources": [a["source"], b["source"]]}
     return out
@@ -209,6 +219,10 @@ def funding_stats(symbol: str, as_of: datetime) -> dict:
     f = get_funding_history(symbol, as_of, 168)
     if not f:
         return {"current": None, "mean_7d": None, "zscore_7d": None, "annualized": None, "sources": []}
+    if as_of - f[-1]["time"] > FUNDING_STALE:
+        # no recent print: an old rate must not be presented as "current"
+        return {"current": None, "mean_7d": None, "zscore_7d": None, "annualized": None,
+                "stale": True, "last_time": f[-1]["time"], "sources": _src(f[-1:])}
     rates = [x["rate"] for x in f]
     cur = rates[-1]
     mean = statistics.fmean(rates)
@@ -223,7 +237,10 @@ def oi_change(symbol: str, as_of: datetime, hours: Sequence[int] = (4, 24)) -> d
     now = _snapshot_at(symbol, as_of)
     out: dict[int, dict] = {}
     for h in hours:
-        past = _snapshot_at(symbol, as_of - timedelta(hours=h))
+        target = as_of - timedelta(hours=h)
+        past = _snapshot_at(symbol, target)
+        if past and past["ts"] < target - OI_PAST_MAX_AGE:
+            past = None  # feed was down around the target: comparing to a much older OI is misleading
         srcs = [{"table": "market_snapshots", "id": r["id"]} for r in (past, now) if r]
         if not now or not past or not now["open_interest"] or not past["open_interest"]:
             out[h] = {"value": None, "sources": srcs}

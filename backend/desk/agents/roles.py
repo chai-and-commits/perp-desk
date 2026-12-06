@@ -169,7 +169,7 @@ def derivatives_sheet(tools, symbol: str, as_of: datetime, book: FactBook, level
         csrc = (chop.get("sources") or [{"table": "computed", "id": "chop_score"}])[-1]
         s.add(book, f"chop score (0-100, label={chop.get('label')})", chop["score"], csrc)
     else:
-        s.extra = f"Chop score: unavailable ({chop.get('note', 'n/a')})."
+        s.extra = f"Chop score: unavailable ({chop.get('reason') or chop.get('note') or 'n/a'})."
     return s
 
 
