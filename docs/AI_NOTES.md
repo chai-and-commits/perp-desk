@@ -23,6 +23,10 @@ It then split the build into ~20 `feat/*` branches. Each branch went to a coding
 | The memory module returns `{decisions, summary}`; the pipeline agent assumed a list and would have sent dict keys to the PM | Read at merge time against the memory module's signature | `_pm_memory` normalises both shapes |
 | The OMS never applied the intent's leverage on Hyperliquid, so entries used the account default | Integration review of OMS against the venue API | `submit_intent` calls `venue.set_leverage` before entries |
 | The pipeline agent's docstring named `desk.agents.score.chop_score`, but the module is `desk.agents.chop` | The agent reported the mismatch itself | Docstring fixed |
+| API agent sent named SSE events; web agents read only `onmessage`, so the UI never got live updates | Browser check: stream stuck on "connecting" | Unnamed events, type kept in the payload; streams open with a comment so the Next proxy flushes headers |
+| A full reduce left the position's stop resting on the book | Paper smoke test: desk showed an open stop with no position | Reduce cancels protective orders once flat |
+| Plan assumed Groq for the free tier | Groq's API returned 403 from our network; then Gemma's free endpoint returned 429 on every call | Free tier moved to OpenRouter Nemotron models; Groq kept as `free_groq` |
+| A missing chop score showed as `0` (reads as "calm") | Run view in the browser | `null` renders as "—" |
 | Migration SQL containing `%` broke psycopg parameter parsing | `make migrate` failed | Migrations run through the raw driver connection with no parameters |
 | Compose `env_file` object syntax wasn't supported by the installed Docker Compose | `docker compose up` failed | Switched to `environment: ${VAR:-}` |
 
