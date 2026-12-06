@@ -167,6 +167,7 @@ async def run_stream(run_id: UUID) -> AsyncIterator[dict]:
 
 @router.get("/runs/{run_id}/stream")
 async def stream_run(run_id: UUID):
+    await run_in_threadpool(_run_or_404, run_id)  # unknown / other-network run: 404, not an endless stream
     return EventSourceResponse(_opened(run_stream(run_id)), ping=PING_S)
 
 

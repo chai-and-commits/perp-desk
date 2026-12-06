@@ -15,7 +15,7 @@ def _operator_env(monkeypatch):
 
     monkeypatch.setenv("DESK_ADMIN_USER", USER)
     monkeypatch.setenv("DESK_ADMIN_PASSWORD", PASSWORD)
-    monkeypatch.setenv("DESK_SESSION_SECRET", "test-secret")
+    monkeypatch.setenv("DESK_SESSION_SECRET", "test-secret-" + "x" * 32)
     settings.env.cache_clear()
     auth.reset_rate_limit()
     yield

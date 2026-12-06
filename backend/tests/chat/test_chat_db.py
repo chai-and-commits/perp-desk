@@ -258,3 +258,31 @@ def test_router_sse_confirm_and_cancel(chat_env, monkeypatch):
     assert client.post("/api/chat/cancel", json={"token": c["token"]}).json() == {"ok": True}
     assert client.post("/api/chat/confirm", json={"token": c["token"]}).status_code == 409
     assert chat_env["kill_switch"] == []
+
+
+def test_router_confirm_audits_logged_in_user(chat_env):
+    from fastapi import Depends, FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    from desk.chat.router import router
+
+    def fake_user(request: Request) -> str:
+        request.state.user = "alice"
+        return "alice"
+
+    from desk.api.auth import require_user
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api", dependencies=[Depends(require_user)])
+    app.dependency_overrides[require_user] = fake_user
+    client = TestClient(app)
+    c = confirm.create("kill_switch", {"flatten": False}, "paper")
+    r = client.post("/api/chat/confirm", json={"token": c["token"]})
+    assert r.status_code == 200 and r.json()["ok"] is True, r.text
+    assert chat_env["kill_switch"][-1][2] == "chat:alice"
+    row = fetch_one("SELECT actor FROM audit_log WHERE action = 'chat.confirm.kill_switch' ORDER BY id DESC LIMIT 1")
+    assert row["actor"] == "chat:alice"
+    c2 = confirm.create("kill_switch", {"flatten": False}, "paper")
+    assert client.post("/api/chat/cancel", json={"token": c2["token"]}).json() == {"ok": True}
+    row = fetch_one("SELECT used_by FROM chat_confirmations WHERE token = :t", {"t": c2["token"]})
+    assert row["used_by"] == "chat:alice"
