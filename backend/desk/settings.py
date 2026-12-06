@@ -29,6 +29,7 @@ class Env(BaseSettings):
     desk_admin_password: SecretStr = SecretStr("change-me")
     desk_session_secret: SecretStr = SecretStr("dev-secret-change-me")
     groq_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     discord_webhook_url: SecretStr | None = None
 

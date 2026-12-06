@@ -4,7 +4,7 @@
     llm = for_role("bull")                 # active profile (operator setting / DESK_MODEL_PROFILE)
     llm = for_role("copilot", "paid")      # explicit profile
 
-Role entry keys: provider (groq | anthropic | openai_compat | fake), model, and optionally
+Role entry keys: provider (groq | openrouter | anthropic | openai_compat | fake), model, and optionally
 base_url + api_key_env (openai_compat), effort (anthropic). A role without an override uses `default`.
 DESK_LLM_FAKE=1 forces FakeLLM everywhere (tests / CI / evals without keys).
 """
@@ -41,7 +41,8 @@ __all__ = [
     "role_config",
 ]
 
-PROVIDERS = ("groq", "anthropic", "openai_compat", "fake")
+PROVIDERS = ("groq", "openrouter", "anthropic", "openai_compat", "fake")
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
 
 
 def fake_forced() -> bool:
@@ -87,6 +88,9 @@ def for_role(role: str, profile: str | None = None, models: dict | None = None) 
         return FakeLLM(model=model, pricing=pricing)
     if provider == "groq":
         return GroqLLM(model, api_key=_secret("groq_api_key"), pricing=pricing)
+    if provider == "openrouter":
+        return OpenAICompatLLM(model, base_url=entry.get("base_url") or OPENROUTER_URL,
+                               api_key=_secret("openrouter_api_key"), pricing=pricing, provider="openrouter")
     if provider == "anthropic":
         return AnthropicLLM(model, api_key=_secret("anthropic_api_key"), pricing=pricing,
                             effort=entry.get("effort"))

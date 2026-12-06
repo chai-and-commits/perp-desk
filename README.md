@@ -13,13 +13,13 @@ Deliverables: [DECISIONS.md](DECISIONS.md) · [Results](docs/RESULTS.md) · [Tes
 ## Quick start (paper venue, free model, no venue key, no paid key)
 
 ```bash
-cp .env.example .env          # add GROQ_API_KEY (free at console.groq.com) for agent runs and chat
+cp .env.example .env          # add OPENROUTER_API_KEY (free at openrouter.ai) for agent runs and chat
 docker compose up --build     # Postgres :5433, API :8000, worker, web :3000
 docker compose exec api python -m desk.cli.backfill --days 30   # 30d candles + funding, BTC/ETH/SOL
 ```
 
 Open http://localhost:3000 and log in with `DESK_ADMIN_USER` / `DESK_ADMIN_PASSWORD` from `.env`.
-Without a Groq key everything except LLM runs and chat still works: data, desk, gate, kill switch and
+Without an LLM key everything except LLM runs and chat still works: data, desk, gate, kill switch and
 paper trading.
 
 ### Local development
@@ -35,7 +35,7 @@ make web      # Next.js on :3000 (cd web && pnpm install first)
 ## Switching profiles (operator only; agents and chat cannot do this)
 | What | How |
 |---|---|
-| Model profile | `DESK_MODEL_PROFILE=free\|paid` in `.env`, or Admin screen, or `python -m desk.cli.admin set-profile paid`. Each role's model is set in [`config/models.yaml`](config/models.yaml). |
+| Model profile | `DESK_MODEL_PROFILE=free\|free_groq\|paid` in `.env`, or Admin screen, or `python -m desk.cli.admin set-profile paid`. Each role's model is set in [`config/models.yaml`](config/models.yaml). |
 | Network | `DESK_NETWORK=paper\|testnet\|mainnet` in `.env`, or Admin screen (type the network name to confirm), or `python -m desk.cli.admin set-network testnet`. |
 | Mainnet unlock | Mainnet always starts **locked**. To unlock: Admin screen and type `UNLOCK MAINNET`, or `python -m desk.cli.admin unlock-mainnet`. Mainnet then runs in approval mode with its own tighter limits. |
 | Limits | Per network in [`config/networks.yaml`](config/networks.yaml). |
