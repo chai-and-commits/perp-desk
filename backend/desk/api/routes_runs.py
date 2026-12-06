@@ -104,9 +104,15 @@ async def desk_events(run_id: UUID | None = None) -> AsyncIterator[dict]:
         await agen.aclose()
 
 
+def _msg(ev: dict) -> dict:
+    """Unnamed SSE message: browsers' EventSource.onmessage only sees events without an `event:` name, so the
+    type travels inside the JSON payload."""
+    return {"data": json.dumps(ev)}
+
+
 async def global_stream() -> AsyncIterator[dict]:
     async for ev in desk_events():
-        yield {"event": ev.get("type", "message"), "data": json.dumps(ev)}
+        yield _msg(ev)
 
 
 def _step_event(step: dict, net: str) -> dict:
@@ -132,18 +138,18 @@ async def run_stream(run_id: UUID) -> AsyncIterator[dict]:
         net = run["network"] if run else network()
         for s in steps:
             ev = _step_event(s, net)
-            yield {"event": ev["type"], "data": json.dumps(ev)}
+            yield _msg(ev)
         term = _terminal_for(run) if run else None
         if term:  # already finished: history is the whole story
             ev = {"type": term, "network": net, "run_id": str(run_id), "order_id": None,
                   "data": {"status": run["status"], "outcome": run.get("outcome"), "replay": True,
                            "error": run.get("error")}, "ts": jsonable(run.get("finished_at"))}
-            yield {"event": term, "data": json.dumps(ev)}
+            yield _msg(ev)
             return
         while True:
             ev = await first
             first = asyncio.ensure_future(live.__anext__())
-            yield {"event": ev.get("type", "message"), "data": json.dumps(ev)}
+            yield _msg(ev)
             if ev.get("type") in RUN_TERMINAL:
                 return
     finally:

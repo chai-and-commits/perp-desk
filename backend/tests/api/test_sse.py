@@ -16,7 +16,7 @@ async def test_global_stream_yields_published_event():
     await asyncio.sleep(0.01)  # subscriber registered
     publish(DeskEvent(type="kill_switch", network="paper", data={"engaged": True}))
     msg = await asyncio.wait_for(nxt, 2)
-    assert msg["event"] == "kill_switch"
+    assert json.loads(msg["data"])["type"] == "kill_switch"
     payload = json.loads(msg["data"])
     assert payload["network"] == "paper" and payload["data"] == {"engaged": True} and "ts" in payload
     await gen.aclose()
@@ -52,7 +52,7 @@ async def test_run_stream_replays_history_then_live_until_terminal(db, monkeypat
     publish(DeskEvent(type="agent.done", network="paper", run_id=rid, data={"agent": "trader"}))
     publish(DeskEvent(type="run.completed", network="paper", run_id=rid, data={}))
     live = [m async for m in gen]
-    assert [m["event"] for m in live] == ["agent.done", "run.completed"]
+    assert [json.loads(m["data"])["type"] for m in live] == ["agent.done", "run.completed"]
 
 
 @pytest.mark.db
@@ -62,7 +62,7 @@ async def test_run_stream_for_finished_run_ends_after_history(db):
 
     rid = _seed_run(status="completed")
     msgs = [m async for m in run_stream(rid)]
-    assert [m["event"] for m in msgs] == ["agent.done", "agent.done", "run.completed"]
+    assert [json.loads(m["data"])["type"] for m in msgs] == ["agent.done", "agent.done", "run.completed"]
 
 
 @pytest.mark.db
@@ -73,4 +73,4 @@ def test_run_stream_endpoint_over_http(db, authed, net):
     with authed.stream("GET", f"/api/runs/{rid}/stream") as r:
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
         text = "".join(r.iter_text())
-    assert text.count("event: agent.done") == 2 and "event: run.no_trade" in text
+    assert text.count('"type": "agent.done"') == 2 and '"type": "run.no_trade"' in text
