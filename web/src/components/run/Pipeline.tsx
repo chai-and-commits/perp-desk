@@ -109,7 +109,7 @@ function AgentCard({ node, selected, onSelect }: { node: AgentNode; selected: bo
 
 function Arrow() {
   return (
-    <li aria-hidden className="hidden items-center justify-center text-zinc-600 lg:flex">
+    <li aria-hidden className="hidden items-center justify-center text-zinc-600 xl:flex">
       →
     </li>
   );
@@ -129,7 +129,7 @@ export default function Pipeline({
   orderLabel: { status: AgentStatus; text: string };
 }) {
   return (
-    <ol className="grid grid-cols-1 gap-2 lg:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr_auto_1fr_auto_0.8fr_auto_0.8fr]" aria-label="Agent pipeline">
+    <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr_auto_1fr_auto_0.8fr_auto_0.8fr]" aria-label="Agent pipeline">
       {STAGES.map((st) => (
         <PipelineStage key={st.key} title={st.title} hint={st.hint} last={false}>
           {nodes[st.key]?.map((n) => (

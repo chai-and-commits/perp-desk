@@ -33,7 +33,7 @@ export default function RunsPage() {
   });
 
   return (
-    <main className="mx-auto max-w-7xl space-y-3 p-4 text-zinc-200">
+    <main className="min-h-screen bg-black mx-auto max-w-7xl space-y-3 p-4 text-zinc-200">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Analysis runs</h1>
         <StreamBadge state={stream} />

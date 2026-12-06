@@ -43,7 +43,7 @@ export default function ApprovalsPage() {
   const done = Object.values(resolved);
 
   return (
-    <main className="mx-auto max-w-7xl space-y-3 p-4 text-zinc-200">
+    <main className="min-h-screen bg-black mx-auto max-w-7xl space-y-3 p-4 text-zinc-200">
       <div className="flex items-center gap-3">
         <h1 className="text-lg font-semibold">Approvals</h1>
         <span className="text-xs text-zinc-500 tabular-nums">{tickets ? `${pending.length} pending` : ""}</span>

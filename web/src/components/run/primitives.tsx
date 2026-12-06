@@ -177,7 +177,7 @@ export function GateChecks({ checks, passed }: { checks: GateCheck[] | null | un
       )}
       <ul className="space-y-0.5 font-mono text-[11px]">
         {list.map((c) => (
-          <li key={c.name} className="grid grid-cols-[1.2rem_11rem_12rem_1fr] gap-2">
+          <li key={c.name} className="flex flex-wrap items-baseline gap-x-2 border-b border-zinc-900 py-0.5">
             <span className={c.passed ? "text-emerald-400" : "text-rose-400"} aria-label={c.passed ? "passed" : "failed"}>
               {c.passed ? "✓" : "✗"}
             </span>

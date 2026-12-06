@@ -233,5 +233,5 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  return <main className="mx-auto max-w-[110rem] space-y-3 p-4 text-zinc-200">{children}</main>;
+  return <main className="min-h-screen bg-black mx-auto max-w-[110rem] space-y-3 p-4 text-zinc-200">{children}</main>;
 }
