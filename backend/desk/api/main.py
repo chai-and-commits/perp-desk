@@ -17,8 +17,11 @@ from fastapi.responses import JSONResponse
 from desk.api import auth, routes_control, routes_history, routes_runs, routes_status, routes_trading
 from desk.api.auth import require_user
 from desk.log import configure, get_logger
+from desk.settings import env
 
 log = get_logger("desk.api")
+
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def _startup_reconcile() -> None:
@@ -34,9 +37,28 @@ def _startup_reconcile() -> None:
         log.error("api.startup_reconcile_failed", error=str(e))
 
 
+class InsecureCredentials(RuntimeError):
+    pass
+
+
+def check_credentials_for_network() -> None:
+    """Shipped placeholder credentials are tolerated on paper only; on testnet/mainnet the API refuses to boot."""
+    from desk.settings import active_network, env, insecure_credentials
+
+    problems = insecure_credentials(env())
+    if not problems:
+        return
+    net = active_network()
+    log.error("api.insecure_credentials", network=net, problems=problems)
+    if net != "paper":
+        raise InsecureCredentials(
+            f"refusing to start on {net}: {'; '.join(problems)}. Set them in .env (see .env.example).")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure()
+    check_credentials_for_network()
     try:
         from desk.db import migrate
 
@@ -51,8 +73,21 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="perp-desk API", version="0.1.0", lifespan=lifespan)
+    @app.middleware("http")
+    async def _csrf_origin_check(request: Request, call_next):
+        # Same-site CSRF guard: SameSite=Lax treats every localhost port as the same site, so a page on
+        # another local port could POST here with the operator's cookie. Browsers always send Origin on
+        # cross-origin POSTs; reject state-changing requests from any origin not explicitly allowed.
+        # Requests without Origin (CLI, curl, server-side callers) are not browser CSRF and pass.
+        if request.method not in SAFE_METHODS:
+            origin = request.headers.get("origin")
+            if origin is not None and origin.rstrip("/") not in env().allowed_origins():
+                log.warning("api.csrf_rejected", path=request.url.path, origin=origin)
+                return JSONResponse(status_code=403, content={"detail": "origin not allowed"})
+        return await call_next(request)
+
     app.add_middleware(
-        CORSMiddleware, allow_origins=["http://localhost:3000"], allow_credentials=True,
+        CORSMiddleware, allow_origins=sorted(env().allowed_origins()), allow_credentials=True,
         allow_methods=["*"], allow_headers=["*"],
     )
 

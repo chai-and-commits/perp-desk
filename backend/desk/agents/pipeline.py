@@ -58,13 +58,13 @@ def _chop_score(symbol: str, as_of: datetime) -> dict:
         return {"score": None, "label": None, "note": f"unavailable: {e}"}
 
 
-def _pm_memory(symbol: str, as_of: datetime) -> list[dict]:
+def _pm_memory(symbol: str, as_of: datetime, network: str | None = None) -> list[dict]:
     try:
         from desk.agents.memory import pm_memory
     except ImportError:
         return []
     try:
-        mem = pm_memory(symbol, as_of, n=10)
+        mem = pm_memory(symbol, as_of, n=10, network=network)  # paper P&L must not teach the mainnet PM
     except Exception:
         return []
     if isinstance(mem, dict):  # memory returns {decisions, summary}; the prompt takes a list of lines
@@ -189,6 +189,15 @@ def _call(ctx: _Ctx, stage: str, agent: str, messages: list[dict], schema: type[
         runs.finish_step(step, "failed", error=f"budget exceeded: {e}")
         raise
     except Exception as e:
+        failed = getattr(e, "result", None)  # StructuredOutputError carries the tokens all attempts spent
+        if failed is not None:
+            try:
+                with ctx.lock:
+                    runs.add_usage(ctx.run_id, failed.tokens_in, failed.tokens_out, failed.cost_usd)
+                    ctx.budget.charge(failed)
+            except BudgetExceeded as be:
+                runs.finish_step(step, "failed", error=f"budget exceeded: {be}")
+                raise be from e
         runs.finish_step(step, "failed", error=f"{type(e).__name__}: {e}")
         raise AgentFailed(f"{agent}: {type(e).__name__}: {e}") from e
     status = "repaired" if repaired or (getattr(res, "attempts", 1) or 1) > 1 else "done"
@@ -234,7 +243,7 @@ def _debate(ctx: _Ctx, facts: str, reports: dict) -> list[dict]:
     prev: dict[str, float] = {}
     for rnd in range(1, MAX_DEBATE_ROUNDS + 1):
         snapshot = list(history)
-        turns = _parallel({side: (lambda side=side: _call(
+        turns = _parallel({side: (lambda side=side, snapshot=snapshot, rnd=rnd: _call(
             ctx, "debate", side, prompts.debater(side, ctx.symbol, facts, reports, snapshot), DebateTurn, rnd))
             for side in ("bull", "bear")})
         for side in ("bull", "bear"):
@@ -277,6 +286,10 @@ def level_violations(intent: OrderIntent, side: Side, levels: Levels) -> list[st
     entry = intent.limit_price or mark
     if intent.limit_price is not None and mark and abs(intent.limit_price - mark) / mark > LIMIT_BAND:
         out.append(f"limit_price {intent.limit_price} is more than 0.5% from mark {mark}")
+    tp = intent.take_profit
+    if tp is not None and entry and ((side == Side.buy and tp <= entry) or (side == Side.sell and tp >= entry)):
+        out.append(f"take_profit {tp} must be {'above' if side == Side.buy else 'below'} entry {entry} "
+                   "(on the profit side), or null")
     if intent.stop_loss is None:
         out.append("stop_loss is required")
     elif a and entry:
@@ -355,7 +368,7 @@ def _risk(ctx: _Ctx, intent: OrderIntent, facts: str) -> dict[str, dict]:
 
 
 def _pm(ctx: _Ctx, intent: OrderIntent, views: dict) -> tuple[PMDecision, float]:
-    memory = _pm_memory(ctx.symbol, ctx.as_of)
+    memory = _pm_memory(ctx.symbol, ctx.as_of, ctx.network)
     pm = _call(ctx, "portfolio_manager", "portfolio_manager",
                prompts.portfolio_manager(intent.model_dump(mode="json"), views, ctx.chop, memory), PMDecision)
     final = 0.0

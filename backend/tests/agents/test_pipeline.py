@@ -95,7 +95,7 @@ def harness(db, monkeypatch):
     monkeypatch.setattr(pipeline, "_chop_score",
                         lambda s, t: {"score": 40.0, "label": "normal", "components": {},
                                       "sources": [{"table": "funding", "id": "x"}]})
-    monkeypatch.setattr(pipeline, "_pm_memory", lambda s, t: [{"decision": "approve", "net_pnl_usd": -3.2}])
+    monkeypatch.setattr(pipeline, "_pm_memory", lambda s, t, n=None: [{"decision": "approve", "net_pnl_usd": -3.2}])
     monkeypatch.setattr(pipeline, "_send_alert", lambda *a, **k: alerts.append(a))
     monkeypatch.setattr(pipeline, "_budget_limits", lambda p: (None, None))
     listener = lambda t, rid, d: events.append((t, d))  # noqa: E731
@@ -206,6 +206,19 @@ def test_agent_failure_fails_run_and_alerts(harness):
 
 
 @pytest.mark.db
+def test_failed_structured_call_still_counts_tokens(harness):
+    from desk.llm.providers import StructuredOutputError
+
+    spent = LLMResult(text="junk", tokens_in=700, tokens_out=300, cost_usd=0.25, attempts=3)
+    s = default_script()
+    s["bear"] = [StructuredOutputError("no valid DebateTurn", raw="junk", result=spent)]
+    rid = harness.run(s)
+    run = _run(rid)
+    assert run["status"] == "failed"
+    assert run["tokens_in"] >= 700 and run["tokens_out"] >= 300 and float(run["cost_usd"]) >= 0.25
+
+
+@pytest.mark.db
 def test_budget_exceeded_ends_cleanly(harness, monkeypatch):
     monkeypatch.setattr(pipeline, "_budget_limits", lambda p: (None, 2000))
     rid = harness.run(tokens=500)  # 510 tokens per call -> exceeded on the 4th call
@@ -218,7 +231,8 @@ def test_budget_exceeded_ends_cleanly(harness, monkeypatch):
 @pytest.mark.db
 def test_trader_out_of_band_repaired(harness):
     s = default_script()
-    s["trader"] = [{"action": "trade", "intent": {**GOOD_INTENT, "limit_price": 110.0, "stop_loss": 105.0}},
+    s["trader"] = [{"action": "trade", "intent": {**GOOD_INTENT, "limit_price": 110.0, "stop_loss": 105.0,
+                                                   "take_profit": 116.0}},
                    {"action": "trade", "intent": GOOD_INTENT}]
     rid = harness.run(s)
     tr = [x for x in _steps(rid) if x["agent"] == "trader"]
@@ -277,3 +291,6 @@ def test_level_violations():
     fb = pipeline.fallback_levels(OrderIntent(**{**GOOD_INTENT, "side": "sell", "limit_price": 100.0,
                                                  "stop_loss": 101.0, "take_profit": 90.0}), Side.sell, lv)
     assert fb.limit_price == 100.0 and fb.stop_loss == 103.0 and fb.order_type == OrderType.limit
+    # market long whose take-profit sits below the mark would close at a loss straight after entry
+    bad_tp = OrderIntent(**{**GOOD_INTENT, "order_type": "market", "limit_price": None, "take_profit": 99.0})
+    assert any("take_profit" in v for v in pipeline.level_violations(bad_tp, Side.buy, lv))

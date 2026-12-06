@@ -304,3 +304,33 @@ def test_build_context_missing_desk_state_is_restrictive(monkeypatch):
     monkeypatch.setattr(db, "fetch_all", lambda *a, **k: [])
     c = build_context("testnet", "BTC")
     assert c.kill_engaged and not check(intent(), c).passed
+
+
+def test_full_close_with_cent_rounding_is_not_a_flip():
+    # 100% close: notional stored to the cent may sit a fraction of a cent above size * mark
+    size, mark = 0.12345, 97123.456
+    c = ctx(mark_px=mark, current_position_size=size, position_notional_by_symbol={"BTC": size * mark},
+            total_exposure_usd=size * mark)
+    ro = intent(side=Side.sell, reduce_only=True, notional_usd=round(size * mark, 2) + 0.004,
+                order_type=OrderType.market, limit_price=None, stop_loss=None)
+    assert check(ro, c).passed
+    flip = intent(side=Side.sell, reduce_only=True, notional_usd=size * mark + 1.0,
+                  order_type=OrderType.market, limit_price=None, stop_loss=None)
+    assert "reduce_only_valid" in failed(check(flip, c))
+
+
+def test_take_profit_on_loss_side_rejected():
+    # market orders reference the mark; a long TP below it would trigger at once
+    long_bad = intent(order_type=OrderType.market, limit_price=None, take_profit=90.0)
+    assert failed(check(long_bad, ctx())) == {"take_profit_side"}
+    short_bad = intent(side=Side.sell, order_type=OrderType.market, limit_price=None, stop_loss=105.0,
+                       take_profit=110.0)
+    assert failed(check(short_bad, ctx())) == {"take_profit_side"}
+    assert check(intent(take_profit=110.0), ctx()).passed
+
+
+def test_order_intent_rejects_take_profit_on_wrong_side_of_limit():
+    with pytest.raises(ValueError):
+        intent(take_profit=99.0)
+    with pytest.raises(ValueError):
+        intent(side=Side.sell, stop_loss=105.0, take_profit=101.0)

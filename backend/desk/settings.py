@@ -32,6 +32,32 @@ class Env(BaseSettings):
     openrouter_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     discord_webhook_url: SecretStr | None = None
+    # set true when the web app is served over https so the session cookie gets the Secure flag
+    desk_cookie_secure: bool = False
+    # browser origins allowed to make state-changing requests (CSRF check), comma-separated
+    desk_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    def allowed_origins(self) -> set[str]:
+        return {o.strip().rstrip("/") for o in self.desk_allowed_origins.split(",") if o.strip()}
+
+
+# Placeholder credentials shipped in code and .env.example. Fine on paper; refused on real-money networks.
+DEFAULT_ADMIN_PASSWORDS = frozenset({"change-me"})
+DEFAULT_SESSION_SECRETS = frozenset({"dev-secret-change-me", "change-me", "change-me-to-a-long-random-string"})
+MIN_SESSION_SECRET_LEN = 32
+
+
+def insecure_credentials(e: Env) -> list[str]:
+    """Reasons the operator credentials are unsafe outside the paper venue (empty list = fine)."""
+    out: list[str] = []
+    secret = e.desk_session_secret.get_secret_value()
+    if e.desk_admin_password.get_secret_value() in DEFAULT_ADMIN_PASSWORDS:
+        out.append("DESK_ADMIN_PASSWORD is the shipped default")
+    if secret in DEFAULT_SESSION_SECRETS:
+        out.append("DESK_SESSION_SECRET is the shipped default")
+    elif len(secret) < MIN_SESSION_SECRET_LEN:
+        out.append(f"DESK_SESSION_SECRET is shorter than {MIN_SESSION_SECRET_LEN} characters")
+    return out
 
 
 class Limits(BaseModel):

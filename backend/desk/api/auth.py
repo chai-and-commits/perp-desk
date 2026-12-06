@@ -50,16 +50,26 @@ def require_user(request: Request) -> str:
     return user
 
 
+def _prune(q: deque, now: float) -> None:
+    while q and now - q[0] > LOGIN_WINDOW_S:
+        q.popleft()
+
+
 def _rate_limited(key: str) -> bool:
+    """True when this client already has LOGIN_LIMIT failed attempts in the window."""
     now = time.monotonic()
     with _attempts_lock:
         q = _attempts[key]
-        while q and now - q[0] > LOGIN_WINDOW_S:
-            q.popleft()
-        if len(q) >= LOGIN_LIMIT:
-            return True
+        _prune(q, now)
+        return len(q) >= LOGIN_LIMIT
+
+
+def _record_failure(key: str) -> None:
+    now = time.monotonic()
+    with _attempts_lock:
+        q = _attempts[key]
+        _prune(q, now)
         q.append(now)
-        return False
 
 
 def reset_rate_limit() -> None:
@@ -89,11 +99,12 @@ def login(body: LoginBody, request: Request, response: Response) -> dict:
     if _rate_limited(client):
         raise HTTPException(status_code=429, detail="too many login attempts, wait a minute")
     if not check_credentials(body.username, body.password):
+        _record_failure(client)
         _audit_login(body.username, ok=False)
         raise HTTPException(status_code=401, detail="invalid credentials")
     response.set_cookie(
         COOKIE, issue_token(body.username), max_age=MAX_AGE_S, httponly=True, samesite="lax",
-        secure=request.url.scheme == "https", path="/",
+        secure=env().desk_cookie_secure or request.url.scheme == "https", path="/",
     )
     _audit_login(body.username, ok=True)
     return {"ok": True, "user": body.username}
@@ -101,6 +112,7 @@ def login(body: LoginBody, request: Request, response: Response) -> dict:
 
 @router.post("/logout")
 def logout(response: Response, user: str = Depends(require_user)) -> dict:
+    # Known gap: tokens are stateless, so a copied cookie stays valid until it expires (MAX_AGE_S).
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
 

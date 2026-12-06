@@ -19,11 +19,13 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from desk.llm import jsonrepair
-from desk.llm.base import LLMResult, T, ToolCall, ToolSpec
+from desk.llm.base import TRUNCATED_STOP_REASONS, LLMResult, T, ToolCall, ToolSpec
 
 TIMEOUT_S = 60.0
 MAX_CALL_RETRIES = 3          # transport-level retries on 429 / 5xx / connection errors
 MAX_BACKOFF_S = 30.0
+STRUCTURED_MAX_TOKENS = 2000
+STRUCTURED_MAX_TOKENS_RETRY = 4000  # after a reply was cut off at the limit
 
 
 class LLMUnavailable(Exception):
@@ -129,11 +131,13 @@ class BaseLLM:
         raise NotImplementedError
 
     # -- helpers --------------------------------------------------------------------------------
-    def _finish(self, text: str, tool_calls: list[ToolCall], tin: int, tout: int, started: float) -> LLMResult:
+    def _finish(self, text: str, tool_calls: list[ToolCall], tin: int, tout: int, started: float,
+                stop_reason: str | None = None) -> LLMResult:
         return LLMResult(
             text=text or "", tool_calls=tool_calls, tokens_in=tin, tokens_out=tout,
             cost_usd=cost_usd(self.provider, self.model, tin, tout, self.pricing),
-            latency_ms=int((time.monotonic() - started) * 1000), provider=self.provider, model=self.model)
+            latency_ms=int((time.monotonic() - started) * 1000), provider=self.provider, model=self.model,
+            stop_reason=stop_reason or "")
 
     def _with_retries(self, fn: Callable[[], Any]) -> Any:
         last: Exception | None = None
@@ -176,16 +180,25 @@ class BaseLLM:
         json_schema = schema.model_json_schema()
         total = LLMResult(text="", provider=self.provider, model=self.model, attempts=0)
         raw, errors = "", ""
+        max_tokens = STRUCTURED_MAX_TOKENS
         for _ in range(max_retries + 1):
-            res = self._with_retries(lambda m=msgs: self._call(m, None, 2000, 0.0, True))
+            res = self._with_retries(lambda m=msgs, mt=max_tokens: self._call(m, None, mt, 0.0, True))
             total.attempts += 1
             total.tokens_in += res.tokens_in
             total.tokens_out += res.tokens_out
             total.cost_usd += res.cost_usd
             total.latency_ms += res.latency_ms
             total.text = raw = res.text
+            total.stop_reason = res.stop_reason
+            if res.stop_reason in TRUNCATED_STOP_REASONS:
+                # cut off at the token limit: never parse a half-written object (a value like 40 may read as 4)
+                max_tokens = STRUCTURED_MAX_TOKENS_RETRY
+                errors = ("Your reply was cut off at the length limit. Reply again with only the complete JSON "
+                          "object, and keep string fields short.")
+                msgs = msgs + [{"role": "assistant", "content": raw}, {"role": "user", "content": errors}]
+                continue
             try:
-                data = jsonrepair.loads(raw)
+                data = jsonrepair.loads(raw, close_truncated=False)
                 if isinstance(data, dict):
                     data = jsonrepair.coerce_numbers(data, json_schema)
                 obj = schema.model_validate(data)
@@ -286,13 +299,14 @@ class OpenAICompatLLM(BaseLLM):
         else:
             resp = client.chat.completions.create(**kw)
         choice = resp.choices[0].message
+        finish = getattr(resp.choices[0], "finish_reason", None)
         calls = [ToolCall(id=tc.id, name=tc.function.name, arguments=_parse_args(tc.function.arguments))
                  for tc in (choice.tool_calls or [])]
         usage = getattr(resp, "usage", None)
         text = choice.content or ""
         tin = getattr(usage, "prompt_tokens", None) or _approx_tokens(json.dumps(messages))
         tout = getattr(usage, "completion_tokens", None) or _approx_tokens(text)
-        return self._finish(text, calls, tin, tout, started)
+        return self._finish(text, calls, tin, tout, started, finish if isinstance(finish, str) else None)
 
     def _stream(self, messages, tools, max_tokens, temperature):
         client = self._require_client()
@@ -423,7 +437,9 @@ class AnthropicLLM(BaseLLM):
         u = msg.usage
         tin = (u.input_tokens or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0) + (
             getattr(u, "cache_read_input_tokens", 0) or 0)
-        return self._finish("".join(texts), calls, tin, u.output_tokens or 0, started)
+        stop = getattr(msg, "stop_reason", None)
+        return self._finish("".join(texts), calls, tin, u.output_tokens or 0, started,
+                            stop if isinstance(stop, str) else None)
 
     def _call(self, messages, tools, max_tokens, temperature, json_mode) -> LLMResult:
         client = self._require_client()

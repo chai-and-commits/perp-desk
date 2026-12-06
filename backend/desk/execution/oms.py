@@ -21,6 +21,7 @@ Decisions
 from __future__ import annotations
 
 import json
+import math
 import time
 import types
 from datetime import UTC, datetime
@@ -36,6 +37,7 @@ from desk.types import (
     DeskEvent,
     GateCheck,
     GateResult,
+    IllegalTransition,
     OrderIntent,
     OrderState,
     OrderType,
@@ -446,16 +448,26 @@ def _unwind_naked_entry(row: dict, entry_id: UUID, venue, rnd, szd: int, exit_si
     _alert("stop_failed", f"STOP PLACEMENT FAILED for {row['symbol']} entry {entry_id}; unwinding entry",
            network, order_id=str(entry_id), severity="critical")
     entry = orders.get_order(entry_id)
+    venue_filled = 0.0
     if OrderState(entry["state"]) not in TERMINAL_STATES:
+        cancelled = False
         try:
-            venue.cancel(row["symbol"], entry["client_order_id"])
+            cancelled = bool(venue.cancel(row["symbol"], entry["client_order_id"]))
         except Exception as e:
             log.error("order.cancel_failed", network=network, order_id=str(entry_id), error=str(e))
+        # The entry may have filled after its ack: read the venue's own record before deciding what to close.
+        found = _lookup(venue, entry["client_order_id"], log.bind(network=network, order_id=str(entry_id)))
+        if found is not None:
+            venue_filled = _ack_from_venue(entry["client_order_id"], found).filled_size or 0.0
+        if not cancelled:
+            _alert("cancel_failed", f"{row['symbol']} entry {entry_id} cancel not confirmed after stop failure",
+                   network, order_id=str(entry_id), severity="critical")
         try:
-            orders.transition(entry_id, "cancelled", error="stop placement failed")
+            orders.transition(entry_id, "cancelled", error="stop placement failed",
+                              filled_size=max(float(entry["filled_size"] or 0), venue_filled))
         except Exception as e:
             log.error("order.cancel_transition_failed", network=network, order_id=str(entry_id), error=str(e))
-    filled = rnd.round_size(float(orders.get_order(entry_id)["filled_size"] or 0), szd)
+    filled = rnd.round_size(max(float(orders.get_order(entry_id)["filled_size"] or 0), venue_filled), szd)
     if filled > 0:
         close_id = orders.create_order(
             network=network, client_order_id=_cloid_for(row["id"], "close"), kind="close",
@@ -530,6 +542,8 @@ def _ack_from_venue(cloid: str, found: dict):
     filled = float(found.get("filled_size") or found.get("filled") or 0)
     if raw in ("filled",):
         status = "filled"
+    elif filled > 0 and (raw in ("canceled", "cancelled", "margincanceled") or raw.endswith("canceled")):
+        status = "partially_filled"  # e.g. an IOC that part-filled: the filled part still needs its stop
     elif raw in ("rejected", "canceled", "cancelled", "margincanceled") or raw.endswith("rejected"):
         status = "rejected"
     elif filled > 0 or raw == "partially_filled":
@@ -551,7 +565,16 @@ def _apply_ack(order_id: UUID, ack, md_ts: datetime | None) -> dict:
     if ack.error:
         fields["error"] = str(ack.error)[:500]
     status = ack.status if ack.status in ("acknowledged", "filled", "partially_filled", "rejected") else "rejected"
-    return orders.transition(order_id, status, **fields)
+    try:
+        return orders.transition(order_id, status, **fields)
+    except IllegalTransition:
+        # The row moved under us while the venue call was in flight (the kill switch marks open orders
+        # cancelled). The venue's answer is the truth: record it so the stop is still placed for any fill.
+        row = orders.get_order(order_id)
+        _alert("order_state_race", f"{row['symbol']} {row['kind']} was {row['state']} locally but the venue "
+               f"answered {status}; local state corrected", row["network"], order_id=str(order_id),
+               severity="critical")
+        return orders.correct_from_venue(order_id, status, f"venue ack after local {row['state']}", **fields)
 
 
 def latency_ms(md_ts: datetime, acked_at: datetime) -> int:
@@ -591,7 +614,8 @@ def reduce_position(network: str, symbol: str, fraction: float, actor: str, orig
         " reduce_only, tif, thesis, invalidation, status)"
         " VALUES (:id, :n, :o, :s, :side, :notional, 'market', 1, true, 'Ioc', :thesis, 'n/a', 'proposed')",
         {"id": intent_id, "n": network, "o": origin, "s": symbol, "side": side,
-         "notional": round(size * mark, 2) or 0.01,
+         # floor to the cent: rounding up would make a 100% close exceed the position value at the gate
+         "notional": max(math.floor(size * mark * 100) / 100, 0.01),
          "thesis": f"{origin} reduce {fraction:.0%} of {symbol} by {actor}"},
     )
     _audit(network, actor, "position.reduce", {"intent_id": str(intent_id), "symbol": symbol,

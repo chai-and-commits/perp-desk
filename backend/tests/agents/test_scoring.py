@@ -101,3 +101,21 @@ def test_memory_as_of_safety_and_summary(db):
     assert late["summary"]["count"] == 1 and late["summary"]["win_rate"] == 1.0
     assert late["summary"]["avg_net_pnl_when_chop_extreme"] == pytest.approx(18.7)
     assert pm_memory(s, T)["decisions"] == []  # decision created at as_of is excluded
+
+
+def test_scoring_and_memory_use_run_as_of(db):
+    """A run replayed at a past as_of is scored over [as_of, as_of+4h], not from when it was created."""
+    s = _sym()
+    seed_market(s)
+    rid = uuid.uuid4()
+    execute("INSERT INTO runs (id,network,symbol,as_of,model_profile,status) VALUES (:i,'paper',:s,:t,'p','completed')",
+            {"i": rid, "s": s, "t": T})
+    a = intent(s, "buy", run_id=rid)
+    execute("UPDATE intents SET created_at=:c WHERE id=:i", {"i": a, "c": T + timedelta(days=3)})
+    score_decisions(4, NOW)
+    sc = score_of(a)
+    assert sc is not None and float(sc["exit_px"]) == 102.0
+    assert float(sc["net_pnl_usd"]) == pytest.approx(18.7)
+    mem = pm_memory(s, T + timedelta(hours=5), network="paper")
+    assert mem["decisions"][0]["intent_id"] == str(a) and mem["decisions"][0]["outcome"] == "win"
+    assert pm_memory(s, T + timedelta(hours=5), network="mainnet")["decisions"] == []

@@ -10,6 +10,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
 
 MIGRATIONS = Path(__file__).parent / "migrations"
+# api and worker both migrate on boot; serialise them so two first boots cannot race on CREATE TYPE/TABLE
+MIGRATION_LOCK_KEY = 7_302_015_001
 
 
 @lru_cache
@@ -51,6 +53,7 @@ def migrate() -> list[str]:
     """Apply migrations in filename order, once each. Safe to run on every start."""
     applied: list[str] = []
     with tx() as c:
+        c.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": MIGRATION_LOCK_KEY})
         c.execute(text(
             "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT now())"
         ))

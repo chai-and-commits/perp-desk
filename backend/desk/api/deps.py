@@ -62,18 +62,42 @@ def need_attr(module: str, name: str) -> Callable:
     return fn
 
 
+# Domain exceptions from other areas, matched by class name so this module never imports them
+# (most specific first). OMSRefused = kill switch / locked network; OMSError = bad state or input;
+# VenueError = the exchange failed.
+_DOMAIN_ERRORS: tuple[tuple[str, int, str], ...] = (
+    ("OMSRefused", 423, "refused"),
+    ("IllegalTransition", 409, "illegal order state transition"),
+    ("OMSError", 409, "order request failed"),
+    ("VenueError", 502, "venue error"),
+)
+
+
+def _domain_status(e: Exception) -> tuple[int, str] | None:
+    names = {c.__name__ for c in type(e).__mro__}
+    for name, status, default in _DOMAIN_ERRORS:
+        if name in names:
+            return status, default
+    return None
+
+
 def call(fn: Callable, *args: Any, **kwargs: Any) -> Any:
     """Run a domain function and map its exceptions to HTTP errors with a JSON {detail}."""
     try:
         return fn(*args, **kwargs)
     except HTTPException:
         raise
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e) or "forbidden") from e
-    except LookupError as e:
-        raise HTTPException(status_code=404, detail=str(e) or "not found") from e
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e) or "invalid request") from e
+    except Exception as e:
+        mapped = _domain_status(e)
+        if mapped is not None:
+            raise HTTPException(status_code=mapped[0], detail=str(e) or mapped[1]) from e
+        if isinstance(e, PermissionError):
+            raise HTTPException(status_code=403, detail=str(e) or "forbidden") from e
+        if isinstance(e, LookupError):
+            raise HTTPException(status_code=404, detail=str(e) or "not found") from e
+        if isinstance(e, ValueError):
+            raise HTTPException(status_code=400, detail=str(e) or "invalid request") from e
+        raise
 
 
 def network() -> str:

@@ -29,8 +29,11 @@ def strip_fences(text: str) -> str:
     return m.group(1).strip() if m else text.strip()
 
 
-def extract_balanced(text: str) -> str | None:
-    """Return the first balanced {...} or [...] block (whichever opens first), honouring strings."""
+def extract_balanced(text: str, close_truncated: bool = True) -> str | None:
+    """Return the first balanced {...} or [...] block (whichever opens first), honouring strings.
+
+    With close_truncated=False an unbalanced (cut-off) block returns None instead of being closed: a value
+    cut mid-number ("notional_usd": 4 of 40) would otherwise parse as a valid, wrong number."""
     starts = [i for i in (text.find("{"), text.find("[")) if i != -1]
     if not starts:
         return None
@@ -62,9 +65,13 @@ def extract_balanced(text: str) -> str | None:
             if not stack:
                 return text[start:i + 1]
     # unbalanced (truncated output): close what is open as a last resort
-    if stack and quote is None:
+    if close_truncated and stack and quote is None:
         return text[start:] + "".join(reversed(stack))
     return None
+
+
+def _looks_truncated(text: str) -> bool:
+    return extract_balanced(text, close_truncated=False) is None and extract_balanced(text) is not None
 
 
 def _single_quote_opens(text: str, i: int) -> bool:
@@ -123,9 +130,9 @@ def _fix_tokens(seg: str) -> str:
     return re.sub(r"\b(True|False|None)\b", lambda m: _PY_LITERALS[m.group(1)], seg)
 
 
-def repair_text(text: str) -> str:
+def repair_text(text: str, close_truncated: bool = True) -> str:
     candidate = strip_fences(text)
-    block = extract_balanced(candidate)
+    block = extract_balanced(candidate, close_truncated)
     if block is not None:
         candidate = block
     candidate = _single_to_double(candidate)
@@ -135,8 +142,10 @@ def repair_text(text: str) -> str:
     return candidate
 
 
-def loads(text: str) -> Any:
-    """Parse JSON from messy LLM text. Raises JSONRepairError."""
+def loads(text: str, close_truncated: bool = True) -> Any:
+    """Parse JSON from messy LLM text. Raises JSONRepairError.
+
+    close_truncated=False refuses to close brackets of cut-off output (use it where values drive actions)."""
     if text is None:
         raise JSONRepairError("empty response")
     for attempt in (text.strip(), strip_fences(text)):
@@ -144,13 +153,15 @@ def loads(text: str) -> Any:
             return json.loads(attempt)
         except (json.JSONDecodeError, TypeError):
             pass
-    block = extract_balanced(strip_fences(text))
+    block = extract_balanced(strip_fences(text), close_truncated)
     if block is not None:
         try:
             return json.loads(block)
         except json.JSONDecodeError:
             pass
-    fixed = repair_text(text)
+    elif not close_truncated and _looks_truncated(strip_fences(text)):
+        raise JSONRepairError("output looks cut off (unbalanced brackets)")
+    fixed = repair_text(text, close_truncated)
     try:
         return json.loads(fixed)
     except json.JSONDecodeError as e:

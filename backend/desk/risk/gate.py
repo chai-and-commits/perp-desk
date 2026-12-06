@@ -22,6 +22,7 @@ from desk.settings import Limits
 from desk.types import GateCheck, GateResult, Network, OrderIntent, OrderType, Side
 
 _EPS = 1e-9
+_REDUCE_TOL_USD = 0.01  # notionals are stored to the cent, so a 100% close may round a cent above the position
 _FUTURE_SKEW_S = 5.0  # a market-data timestamp this far in the future is not trustworthy
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -78,6 +79,8 @@ def check(intent: OrderIntent, ctx: GateContext) -> GateResult:
         cands.append(("limit_price", intent.limit_price, True))
     if intent.stop_loss is not None:
         cands.append(("stop_loss", intent.stop_loss, True))
+    if intent.take_profit is not None:
+        cands.append(("take_profit", intent.take_profit, True))
     for n, v, positive in cands:
         if not _ok(v) or (positive is True and v <= 0) or (positive is False and v < 0):  # type: ignore[operator]
             bad.append(n)
@@ -100,7 +103,7 @@ def check(intent: OrderIntent, ctx: GateContext) -> GateResult:
     # ---- reduce-only validity (computed first, used to relax some limits)
     pos_value = abs(pos_size) * mark if sane else math.nan
     reduces_side = pos_size != 0 and (sign * pos_size) < 0
-    fits = sane and notional <= pos_value * (1 + 1e-6) + _EPS
+    fits = sane and notional <= pos_value * (1 + 1e-6) + _REDUCE_TOL_USD + _EPS
     ro_valid = False
     if intent.reduce_only:
         ro_valid = reduces_side and fits
@@ -209,6 +212,16 @@ def check(intent: OrderIntent, ctx: GateContext) -> GateResult:
         out.append(_c("mandatory_stop", right,
                       f"stop {sl:g} {'is' if right else 'is NOT'} on the protective side of entry {ref:g}",
                       f"{'below' if sign > 0 else 'above'} {ref:g}", sl))
+
+    # ---- take-profit must sit on the profit side, or it triggers at once and closes the trade at a loss
+    if intent.take_profit is None or intent.reduce_only:
+        out.append(_c("take_profit_side", True, "no take-profit on this order"))
+    else:
+        tp = _num(intent.take_profit)
+        right = sane and ((sign > 0 and tp > ref) or (sign < 0 and tp < ref))
+        out.append(_c("take_profit_side", right,
+                      f"take-profit {tp:g} {'is' if right else 'is NOT'} on the profit side of entry {ref:g}",
+                      f"{'above' if sign > 0 else 'below'} {ref:g}", tp))
 
     passed = all(c.passed for c in out)
     return GateResult(passed=passed, checks=out, network=ctx.network, md_ts=ctx.mark_ts)

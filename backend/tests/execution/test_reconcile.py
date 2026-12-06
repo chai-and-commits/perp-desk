@@ -104,3 +104,36 @@ def test_network_isolation(net):
     rows = fetch_all("SELECT network FROM fills WHERE venue_fill_id LIKE 'iso-%'")
     assert {r["network"] for r in rows} == {net}
     assert fetch_one("SELECT count(*) AS c FROM fills WHERE network IN ('paper','mainnet')")["c"] == 0
+
+
+def test_venue_open_but_local_terminal_reported(net):
+    oid, cloid = mk_order(net, state="cancelled")
+    vo = VenueOpenOrder(client_order_id=cloid, venue_order_id="9", symbol="BTC", side="buy", size=1,
+                        limit_px=10, trigger_px=None, reduce_only=False, order_type="limit")
+    diffs = reconcile(net, venue=FakeVenue(net, open_orders=[vo]))
+    assert [d["kind"] for d in diffs] == ["venue_open_local_terminal"]
+    assert diffs[0]["order_id"] == str(oid)
+
+
+def test_stop_fill_cancels_take_profit_sibling(net):
+    parent, _ = mk_order(net, state="filled")
+    ids = {}
+    for kind in ("stop", "take_profit"):
+        oid, cloid = uuid4(), "0x" + uuid4().hex
+        execute("INSERT INTO orders (id, client_order_id, network, kind, symbol, side, size, order_type, state,"
+                " parent_order_id, reduce_only) VALUES (:i, :c, :n, :k, 'BTC', 'sell', 1, 'stop_market',"
+                " 'acknowledged', :p, true)", {"i": oid, "c": cloid, "n": net, "k": kind, "p": parent})
+        ids[kind] = (oid, cloid)
+
+    class V(FakeVenue):
+        cancelled: list = []
+
+        def cancel(self, symbol, cloid):
+            self.cancelled.append(cloid)
+            return True
+
+    v = V(net, fills=[mk_fill(ids["stop"][1], "s" + ids["stop"][1], side="sell")])
+    sync_loop_once(net, venue=v)
+    assert v.cancelled == [ids["take_profit"][1]]
+    st = fetch_one("SELECT state FROM orders WHERE id = :i", {"i": ids["take_profit"][0]})["state"]
+    assert st == "cancelled"

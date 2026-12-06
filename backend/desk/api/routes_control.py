@@ -69,6 +69,12 @@ def set_network(body: NetworkBody, user: str = Depends(require_user)) -> dict:
     if body.confirm.strip() != body.network:
         audit_api("admin_network_refused", user, {"network": body.network})
         raise HTTPException(status_code=400, detail=f"type the network name '{body.network}' to confirm")
+    if body.network != "paper":
+        problems = settings.insecure_credentials(settings.env())
+        if problems:
+            audit_api("admin_network_refused", user, {"network": body.network, "reason": "insecure_credentials"})
+            raise HTTPException(status_code=409, detail=f"set real operator credentials before leaving paper: "
+                                                        f"{'; '.join(problems)}")
     previous = network()
     result = call(need_attr("desk.risk.control", "set_network"), body.network, actor_for(user), body.confirm)
     audit_api("admin_network", user, {"from": previous, "to": body.network}, net=body.network)

@@ -68,7 +68,7 @@ def chop_score(symbol: str, as_of: datetime) -> dict[str, Any]:
     z = (cur - mean) / std if std > 0 else 0.0
     annualized = cur * 24 * 365
     f = 1.0 if abs(annualized) > ANNUALIZED_EXTREME else _clip(abs(z) / 3)
-    sources.append({"table": "funding", "key": f"{symbol}@{fund[-1]['time'].isoformat()}"})
+    sources.append({"table": "funding", "id": f"{symbol}@{fund[-1]['time'].isoformat()}"})
 
     oi_now = _oi_at(symbol, as_of)
     oi_24 = _oi_at(symbol, as_of - timedelta(hours=24))
@@ -79,7 +79,7 @@ def chop_score(symbol: str, as_of: datetime) -> dict[str, Any]:
     oi_4 = _oi_at(symbol, as_of - timedelta(hours=4))
     chg4 = (now_oi / float(oi_4["open_interest"]) - 1) * 100 if oi_4 and float(oi_4["open_interest"]) > 0 else None
     o = _clip(chg24 / 10) if chg24 > 0 else 0.0
-    sources += [{"table": "market_snapshots", "key": oi_now["id"]}, {"table": "market_snapshots", "key": oi_24["id"]}]
+    sources += [{"table": "market_snapshots", "id": oi_now["id"]}, {"table": "market_snapshots", "id": oi_24["id"]}]
 
     candles = fetch_all(
         "SELECT open_time, close FROM (SELECT open_time, close FROM candles WHERE symbol=:s AND interval='1h' "
@@ -93,7 +93,7 @@ def chop_score(symbol: str, as_of: datetime) -> dict[str, Any]:
     rets = [math.log(closes[i + 1] / closes[i]) for i in range(len(closes) - 1) if closes[i] > 0 and closes[i + 1] > 0]
     vol = statistics.pstdev(rets) * math.sqrt(24) if len(rets) > 1 else 0.0
     sources.append({"table": "candles",
-                    "key": f"{symbol}:1h@{candles[0]['open_time'].isoformat()}..{candles[-1]['open_time'].isoformat()}"})
+                    "id": f"{symbol}:1h@{candles[0]['open_time'].isoformat()}..{candles[-1]['open_time'].isoformat()}"})
 
     score = round(100 * f * o * (0.5 + 0.5 * c), 2)
     return {

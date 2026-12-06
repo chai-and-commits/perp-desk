@@ -34,6 +34,10 @@ class LLMResult:
     provider: str = ""
     model: str = ""
     attempts: int = 1
+    stop_reason: str = ""          # provider's finish/stop reason ("length" / "max_tokens" = cut off)
+
+
+TRUNCATED_STOP_REASONS = frozenset({"length", "max_tokens"})
 
 
 class BudgetExceeded(Exception):

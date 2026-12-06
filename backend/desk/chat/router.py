@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from typing import Iterator
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -62,19 +62,24 @@ def chat(req: ChatRequest):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+def _actor(request: Request) -> str:
+    user = getattr(request.state, "user", None)
+    return f"chat:{user}" if user else "chat:operator"
+
+
 @router.post("/chat/confirm")
-def chat_confirm(req: TokenRequest):
+def chat_confirm(req: TokenRequest, request: Request):
     from desk.chat import confirm
 
     try:
-        return confirm.redeem(req.token)
+        return confirm.redeem(req.token, actor=_actor(request))
     except confirm.ConfirmError as e:
         status = 404 if e.code == "not_found" else 409
         raise HTTPException(status_code=status, detail={"code": e.code, "detail": e.detail})
 
 
 @router.post("/chat/cancel")
-def chat_cancel(req: TokenRequest):
+def chat_cancel(req: TokenRequest, request: Request):
     from desk.chat import confirm
 
-    return confirm.cancel(req.token)
+    return confirm.cancel(req.token, actor=_actor(request))

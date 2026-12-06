@@ -121,3 +121,19 @@ def test_empty_data(db):
     assert all(v["value"] is None for v in T.returns("NONE", t).values())
     assert T.funding_stats("NONE", t)["current"] is None
     assert all(v["value"] is None for v in T.oi_change("NONE", t).values())
+
+
+def test_stale_and_gapped_features(seeded):
+    # funding prints stop well before as_of: no "current" rate from days ago
+    later = AS_OF + 30 * H  # newest funding row is AS_OF+19h, 11h old
+    fs = T.funding_stats(SYM, later)
+    assert fs["current"] is None and fs.get("stale") is True
+    # OI: snapshots stop at AS_OF+4h-5m; 4h-ago target at AS_OF+26h has no snapshot within 3h
+    assert T.oi_change(SYM, later, (4,))[4]["value"] is None
+    # a missing candle: the 4h return must not silently span 5h
+    execute("DELETE FROM candles WHERE symbol=:s AND close_time=:c", {"s": SYM, "c": AS_OF - 4 * H})
+    r = T.returns(SYM, AS_OF, (1, 4))
+    assert r[1]["value"] == pytest.approx((99 / 98 - 1) * 100)
+    assert r[4]["value"] is None
+    rv = T.realized_vol(SYM, AS_OF, hours=6)
+    assert rv["n"] == 5  # 7 candles spanning 8h with one hole -> 5 adjacent-hour pairs, not 6

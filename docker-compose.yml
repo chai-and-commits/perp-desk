@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: desk
       POSTGRES_PASSWORD: desk
       POSTGRES_DB: desk
-    ports: ["5433:5432"]
+    ports: ["127.0.0.1:5433:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
@@ -29,13 +29,16 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      DESK_ALLOWED_ORIGINS: ${DESK_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      DESK_COOKIE_SECURE: ${DESK_COOKIE_SECURE:-false}
       HL_TESTNET_ACCOUNT_ADDRESS: ${HL_TESTNET_ACCOUNT_ADDRESS:-}
       HL_TESTNET_AGENT_PRIVATE_KEY: ${HL_TESTNET_AGENT_PRIVATE_KEY:-}
       HL_MAINNET_ACCOUNT_ADDRESS: ${HL_MAINNET_ACCOUNT_ADDRESS:-}
       HL_MAINNET_AGENT_PRIVATE_KEY: ${HL_MAINNET_AGENT_PRIVATE_KEY:-}
     depends_on:
       db: {condition: service_healthy}
-    ports: ["8000:8000"]
+    # loopback only: the web container reaches the API as api:8000; nothing else should
+    ports: ["127.0.0.1:8000:8000"]
 
   worker:
     # market-data feeds (WS + RSS) and decision scoring
@@ -53,7 +56,7 @@ services:
     environment:
       API_URL: http://api:8000
     depends_on: [api]
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
 
 volumes:
   pgdata:

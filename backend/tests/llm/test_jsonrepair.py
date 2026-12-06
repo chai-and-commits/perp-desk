@@ -49,3 +49,13 @@ def test_coerce_numbers():
         "items": {"type": "array", "items": {"type": "number"}}}}
     out = coerce_numbers({"price": "$1,234.5", "qty": "3", "name": "42", "opt": "2.5", "items": ["1", 2]}, schema)
     assert out == {"price": 1234.5, "qty": 3, "name": "42", "opt": 2.5, "items": [1.0, 2]}
+
+
+def test_loads_can_refuse_to_close_truncated_output():
+    from desk.llm.jsonrepair import JSONRepairError, loads
+
+    cut = '{"notional_usd": 4'
+    assert loads(cut) == {"notional_usd": 4}  # lenient default (chat display)
+    with pytest.raises(JSONRepairError):
+        loads(cut, close_truncated=False)
+    assert loads('Sure: {"a": 1} thanks', close_truncated=False) == {"a": 1}

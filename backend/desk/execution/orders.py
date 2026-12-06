@@ -105,6 +105,29 @@ def transition(order_id: UUID, to_state: OrderState | str, payload: dict | None 
     return updated
 
 
+def correct_from_venue(order_id: UUID, to_state: OrderState | str, reason: str, **fields: Any) -> dict:
+    """Overwrite local state with what the venue reported when the normal transition is illegal (e.g. the
+    kill switch marked an order cancelled while its placement was in flight and the venue then filled it).
+    The venue is the truth for its own orders; the override is recorded as an order_events row."""
+    dst = OrderState(to_state)
+    bad = set(fields) - _UPDATABLE
+    if bad:
+        raise ValueError(f"cannot set {sorted(bad)} in a correction")
+    with tx() as c:
+        row = fetch_one("SELECT * FROM orders WHERE id = :id FOR UPDATE", {"id": order_id}, conn=c)
+        if row is None:
+            raise LookupError(f"order {order_id} not found")
+        sets = ["state = :state", "updated_at = now()"] + [f"{k} = :{k}" for k in fields]
+        updated = fetch_one(f"UPDATE orders SET {', '.join(sets)} WHERE id = :id RETURNING *",
+                            {"id": order_id, "state": dst.value, **fields}, conn=c)
+        _insert_event(c, order_id, row["network"], row["state"], dst.value,
+                      {**fields, "source": "venue_correction", "reason": reason})
+    log.warning("order.venue_correction", order_id=str(order_id), network=row["network"],
+                from_state=row["state"], to_state=dst.value, reason=reason)
+    _publish(row["network"], order_id, dst.value, row["state"], fields)
+    return updated
+
+
 def _insert_event(c, order_id: UUID, network: str, src: str | None, dst: str, payload: dict) -> None:
     from sqlalchemy import text
 
