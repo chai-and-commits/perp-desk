@@ -43,7 +43,9 @@ make web      # Next.js on :3000 (cd web && pnpm install first)
 
 Testnet needs `HL_TESTNET_ACCOUNT_ADDRESS` (your main address) and `HL_TESTNET_AGENT_PRIVATE_KEY`, an
 **API/agent wallet** key from app.hyperliquid-testnet.xyz → API. The main wallet key is never used.
-Only the keys for the active network are loaded.
+Only the keys for the active network are loaded. The API refuses to start on testnet/mainnet with the
+shipped placeholder `DESK_ADMIN_PASSWORD` / `DESK_SESSION_SECRET` (paper is fine); generate a secret with
+`python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 ## Common commands
 ```bash
@@ -74,4 +76,4 @@ merge commits, so the history shows how the work was split.
 Where the agents were wrong is recorded in [docs/AI_NOTES.md](docs/AI_NOTES.md).
 
 ## Known gaps
-See the "What we cut" section of [DECISIONS.md](DECISIONS.md).
+See "What we cut and known gaps" in [DECISIONS.md](DECISIONS.md).

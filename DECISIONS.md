@@ -34,9 +34,9 @@ feeds, gap detection, fill sync and decision scoring. The API process runs recon
 - **Anti-"no view" rule for the Research Manager.** It must pick long or short unless conviction is
   below 0.35 or the chop score is `extreme`, and it has to cite facts either way. "No trade" stays a
   first-class outcome.
-- **Risk debate:** we kept all three voices but run them in parallel on the small model. They are cheap
-  and give the PM the arguments for a resize. The *limits* live only in the gate.
-- **No LangGraph.** A plain-Python pipeline with a thread pool is easier to explain, test and budget.
+- **Risk debate:** all three voices run in parallel on the small model; they give the PM arguments for
+  a resize. The *limits* live only in the gate.
+- **No LangGraph:** a plain-Python pipeline with a thread pool is easier to test and budget.
 
 ## The C2 score: "chop score"
 The hunch is "chopped up when funding is extreme and OI is still climbing". The score is computed in
@@ -48,10 +48,9 @@ The hunch is "chopped up when funding is extreme and OI is still climbing". The 
 - **score = 100 · F · O · (0.5 + 0.5·C)**, labelled calm <33, elevated <66, extreme ≥66. The
   crowded side is the sign of funding.
 
-The formula multiplies rather than adds, so the score is high only when *both* conditions hold.
-Missing or stale data returns `None` with a reason; nothing is invented. The PM sees
-`avg_net_pnl_when_chop_extreme` from scored past decisions, so the desk can check whether the hunch
-holds.
+Multiplying means the score is high only when *both* conditions hold. Missing or stale data returns
+`None` with a reason. The PM sees `avg_net_pnl_when_chop_extreme` from scored past decisions, so the
+desk can check the hunch.
 
 **Decision scoring:** every approved or resized decision is scored after a 4h horizon. Net PnL =
 gross − 2×taker fee − funding over the horizon. No-trade runs are scored too, by the move they
@@ -64,7 +63,7 @@ avoided.
 - **Idempotency:** client order ids are derived from intent id + leg. A retry after a timeout first
   queries the order by cloid, so it never places a second order. A `UNIQUE(network, client_order_id)`
   constraint backs this.
-- **Stops:** stops rest on Hyperliquid as reduce-only trigger orders placed right after the entry ack.
+- **Stops:** stops rest on Hyperliquid as reduce-only trigger orders placed right after the entry ack (deferred to the fill if the venue refuses a stop with no position yet).
   If the stop fails, the entry is flattened. A position without a stop is the worse failure.
 - **Network isolation:** one `network` column on every trading row. Only the active network's agent
   key is ever loaded. Market data always comes from public mainnet; gate prices come from the order's
@@ -82,13 +81,19 @@ To add roles:
 - **admin:** network, mainnet unlock, mode, model profile, limits.
 - Unlocking mainnet would need two admins.
 
-## What we cut
-- Stretch goals.
-- Multi-user roles.
-- Historical OI backfill. Hyperliquid has no OI history endpoint, so OI history starts when the worker
-  starts and the chop score's OI leg is `None` until 24h of snapshots exist.
-- TWAP and slicing.
-- A replay harness.
+## What we cut and known gaps
+- Stretch goals, multi-user roles, TWAP/slicing, a replay harness.
+- Historical OI backfill: Hyperliquid has no OI history endpoint, so the chop score's OI leg is `None`
+  until the worker has 24h of snapshots.
+- Logout deletes the cookie but does not revoke the session: tokens are stateless and valid until they
+  expire (12h). Fix: a session generation counter in the DB, checked on every request.
+- Gap resolution only re-checks gaps that start inside the current window, so a gap straddling the
+  window start stays open and inflates the open-gap count.
+- Resting limit entries: paper (and possibly Hyperliquid) refuses a reduce-only stop with no position,
+  so the stop is deferred and fill sync attaches it when the entry fills. The position has no stop for
+  up to one sync tick. A Hyperliquid `normalTpsl` grouped order would close that window.
+- Worker events reach the API over Postgres LISTEN/NOTIFY, best effort: events sent while the listener
+  is reconnecting are lost, so the UI also polls orders and fills.
 
 ## Before unlocking mainnet with real size
 1. Run testnet soak for days: reconcile should show zero unexplained differences, and every position
