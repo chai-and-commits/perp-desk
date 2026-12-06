@@ -1,0 +1,23 @@
+# Models are config, not code. Switch with DESK_MODEL_PROFILE. Each role can override.
+# Roles: market_analyst, derivatives_analyst, news_analyst, bull, bear, research_manager,
+#        trader, risk_aggressive, risk_neutral, risk_conservative, portfolio_manager, copilot
+profiles:
+  free:
+    default: {provider: groq, model: llama-3.3-70b-versatile}
+    roles:
+      market_analyst: {provider: groq, model: llama-3.1-8b-instant}
+      derivatives_analyst: {provider: groq, model: llama-3.1-8b-instant}
+      news_analyst: {provider: groq, model: llama-3.1-8b-instant}
+    budget_usd_per_run: 0.0
+    budget_tokens_per_run: 120000
+  paid:
+    default: {provider: anthropic, model: claude-sonnet-5-5}
+    roles: {}
+    budget_usd_per_run: 0.50
+    budget_tokens_per_run: 200000
+
+# USD per 1M tokens. Free tier is 0. Keep in sync with provider pricing pages.
+pricing:
+  groq/llama-3.3-70b-versatile: {input: 0.0, output: 0.0}
+  groq/llama-3.1-8b-instant: {input: 0.0, output: 0.0}
+  anthropic/claude-sonnet-5-5: {input: 3.0, output: 15.0}

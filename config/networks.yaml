@@ -1,0 +1,43 @@
+# Per-network risk limits and endpoints. Read by plain code only (risk gate, venue).
+# Agents and chat can read these values but no code path lets them write.
+symbols: [BTC, ETH, SOL]
+
+networks:
+  paper:
+    api_url: https://api.hyperliquid.xyz        # paper fills against live mainnet marks
+    ws_url: wss://api.hyperliquid.xyz/ws
+    starting_equity_usd: 10000
+    limits: &default_limits
+      symbol_allowlist: [BTC, ETH, SOL]
+      max_order_notional_usd: 1000
+      max_position_notional_usd: 2000      # per symbol
+      max_total_exposure_usd: 4000
+      max_leverage: 5
+      max_daily_loss_usd: 300
+      price_band_bps: 100                  # limit price must be within 1% of mark
+      stale_data_seconds: 30
+      require_stop_on_open: true
+  testnet:
+    api_url: https://api.hyperliquid-testnet.xyz
+    ws_url: wss://api.hyperliquid-testnet.xyz/ws
+    limits:
+      <<: *default_limits
+  mainnet:
+    api_url: https://api.hyperliquid.xyz
+    ws_url: wss://api.hyperliquid.xyz/ws
+    starts_locked: true                    # operator must unlock; then approval mode is forced
+    force_approval_mode: true
+    limits:
+      symbol_allowlist: [BTC, ETH, SOL]
+      max_order_notional_usd: 50
+      max_position_notional_usd: 100
+      max_total_exposure_usd: 200
+      max_leverage: 2
+      max_daily_loss_usd: 25
+      price_band_bps: 50
+      stale_data_seconds: 10
+      require_stop_on_open: true
+
+# Market data always comes from mainnet (public). Gate price checks use the order's network.
+market_data_url: https://api.hyperliquid.xyz
+market_data_ws: wss://api.hyperliquid.xyz/ws
