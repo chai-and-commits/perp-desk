@@ -1,0 +1,22 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.key
+# spec (not ours to publish)
+*.pdf
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+# node
+node_modules/
+.next/
+out/
+# misc
+.DS_Store
+*.log
+evals/results/*.json
