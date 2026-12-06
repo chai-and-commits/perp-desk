@@ -4,6 +4,8 @@ Flow
   process_intent(id)   load intent, run the gate, record gate_decisions, then pending_approval or submit.
   approve_intent(...)  re-runs the gate with the (possibly edited) notional; the gate has the last word.
   submit_intent(...)   entry order, then a reduce-only stop_market trigger resting ON THE VENUE (and TP).
+  attach_protective(...) called by the fill sync: places a deferred stop once a resting entry fills, and
+                       resizes stop/TP when more of the entry fills.
   reduce_position(...) operator/chat-confirmed reduce-only market order, gated, submitted directly.
   cancel_all_orders / flatten_all  used by the kill switch.
 
@@ -417,6 +419,15 @@ def submit_intent(intent_id: UUID, gate_result: GateResult, notional_usd: float 
             stop_state = "error"
     out["stop_order_id"] = stop_id
     if stop_state not in ("acknowledged", "filled", "partially_filled"):
+        if _entry_resting_unfilled(entry_id):
+            # Some venues (the paper venue, possibly Hyperliquid) refuse a reduce-only trigger while there is
+            # no position yet. Nothing is filled, so nothing is unprotected: the fill sync attaches the stop
+            # (and TP) as soon as the entry fills. See attach_protective.
+            log.warning("order.stop_deferred", network=network, order_id=str(entry_id))
+            _audit(network, actor, "order.stop_deferred", {"entry_id": str(entry_id)}, run_id=row.get("run_id"),
+                   order_id=entry_id)
+            out.update(status="stop_deferred")
+            return out
         _unwind_naked_entry(row, entry_id, venue, rnd, szd, exit_side, actor)
         out.update(status="stop_failed", state=orders.get_order(entry_id)["state"])
         return out
@@ -440,6 +451,80 @@ def submit_intent(intent_id: UUID, gate_result: GateResult, notional_usd: float 
         _alert("fill", f"{intent.symbol} {intent.side.value} {filled} @ {entry.get('avg_fill_px')}", network,
                order_id=str(entry_id))
     return out
+
+
+def _entry_resting_unfilled(entry_id: UUID) -> bool:
+    e = orders.get_order(entry_id)
+    return (e["state"] == "acknowledged" and float(e["filled_size"] or 0) == 0
+            and (e["tif"] or "Gtc") != "Ioc")
+
+
+_LIVE = ("submitted", "acknowledged", "partially_filled")
+
+
+def attach_protective(entry_id: UUID, venue=None, actor: str = "system") -> dict:
+    """Make sure a filled (or part-filled) entry has a resting reduce-only stop (and TP) covering what has
+    filled. Called by the fill sync. Places them when they were deferred, and replaces them when more of the
+    entry filled since they were placed. If the stop cannot be placed, the entry is unwound."""
+    from desk.db import fetch_all
+
+    entry = orders.get_order(entry_id)
+    if entry is None or entry["kind"] != "entry" or entry["intent_id"] is None:
+        return {"action": "none"}
+    filled = float(entry["filled_size"] or 0)
+    if filled <= 0:
+        return {"action": "none"}
+    row = _load_intent(entry["intent_id"])
+    if row["stop_loss"] is None:
+        return {"action": "none"}
+    network = row["network"]
+    venue = venue or _venue(network)
+    rnd = _rounding()
+    szd = venue.asset_rules(entry["symbol"]).sz_decimals
+    size = rnd.round_size(filled, szd)
+    if size <= 0:
+        return {"action": "none"}
+    exit_side = "sell" if entry["side"] == "buy" else "buy"
+    prot = fetch_all("SELECT * FROM orders WHERE parent_order_id = :p AND kind IN ('stop', 'take_profit')",
+                     {"p": entry_id})
+    result: dict = {"action": "none", "size": size}
+    specs = [("stop", "stop_market", row["stop_loss"])]
+    if row.get("take_profit") is not None:
+        specs.append(("take_profit", "take_profit_market", row["take_profit"]))
+    for kind, otype, px in specs:
+        mine = [p for p in prot if p["kind"] == kind]
+        live = [p for p in mine if p["state"] in _LIVE]
+        if any(p["state"] == "filled" for p in mine):
+            continue  # protection already triggered; the position is closed
+        if live and all(float(p["size"]) >= size - 1e-12 for p in live):
+            continue  # already covers everything that filled
+        for p in live:  # smaller than the filled size: replace it
+            try:
+                venue.cancel(entry["symbol"], p["client_order_id"])
+                orders.transition(p["id"], "cancelled", error="replaced: entry filled further")
+            except Exception as e:
+                log.warning("order.protective_replace_cancel_failed", network=network, order_id=str(p["id"]),
+                            error=str(e))
+        oid = orders.create_order(
+            network=network, client_order_id=_cloid_for(row["id"], f"{kind}:{len(mine) + 1}"), kind=kind,
+            symbol=entry["symbol"], side=exit_side, size=size, order_type=otype, intent_id=row["id"],
+            parent_order_id=entry_id, trigger_px=rnd.round_price(float(px), szd, None), reduce_only=True,
+            actor=actor)
+        state = _send(oid, venue, None)["state"]
+        result[kind] = state
+        result["action"] = "placed"
+        if state not in _LIVE + ("filled",):
+            if kind == "stop":
+                _unwind_naked_entry(row, entry_id, venue, rnd, szd, exit_side, actor)
+                result["action"] = "unwound"
+                return result
+            _alert("take_profit_failed", f"{entry['symbol']} take-profit rejected (stop is resting)", network,
+                   order_id=str(entry_id))
+    if result["action"] == "placed":
+        _audit(network, actor, "order.protective_attached", {"entry_id": str(entry_id), "size": size,
+                                                              **{k: v for k, v in result.items() if k != "action"}},
+               order_id=entry_id)
+    return result
 
 
 def _unwind_naked_entry(row: dict, entry_id: UUID, venue, rnd, szd: int, exit_side: str, actor: str) -> None:

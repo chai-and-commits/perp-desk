@@ -137,3 +137,13 @@ def test_stop_fill_cancels_take_profit_sibling(net):
     assert v.cancelled == [ids["take_profit"][1]]
     st = fetch_one("SELECT state FROM orders WHERE id = :i", {"i": ids["take_profit"][0]})["state"]
     assert st == "cancelled"
+
+
+def test_entry_fill_triggers_protective_attach(net, monkeypatch):
+    from desk.execution import oms
+
+    calls = []
+    monkeypatch.setattr(oms, "attach_protective", lambda oid, venue=None, actor="system": calls.append(oid))
+    oid, cloid = mk_order(net, state="acknowledged", size=1.0)
+    sync_loop_once(net, venue=FakeVenue(net, fills=[mk_fill(cloid, "e" + cloid)]))
+    assert calls == [oid]

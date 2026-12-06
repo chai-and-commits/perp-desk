@@ -291,15 +291,6 @@ def test_stop_failure_unwinds_filled_entry(env):
     assert "take_profit" not in o
 
 
-def test_stop_failure_cancels_resting_entry(env):
-    env.venue.reject_types = {"stop_market"}
-    iid = make_intent(order_type="limit", limit_px=49900, tif="Gtc")
-    env.oms.process_intent(iid)
-    o = orders_for(iid)
-    assert o["entry"]["state"] == "cancelled" and env.venue.cancelled == [o["entry"]["client_order_id"]]
-    assert "close" not in o
-
-
 def test_latency_is_ack_minus_md_ts(env):
     md = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
     env.gate.md_ts = md
@@ -411,3 +402,51 @@ def test_reduce_position_notional_never_rounds_above_position(env):
     out = env.oms.reduce_position("paper", "BTC", 1.0, "operator:t")
     row = fetch_one("SELECT notional_usd FROM intents WHERE id = :i", {"i": out["intent_id"]})
     assert float(row["notional_usd"]) <= 0.12345 * 97123.456
+
+
+def test_rejected_stop_on_resting_entry_is_deferred_not_unwound(env):
+    env.venue.reject_types = {"stop_market"}
+    iid = make_intent(order_type="limit", limit_px=49900, tif="Gtc", take_profit=55000)
+    out = env.oms.process_intent(iid)
+    o = orders_for(iid)
+    assert out["status"] == "stop_deferred"
+    assert o["entry"]["state"] == "acknowledged" and env.venue.cancelled == []
+    assert "close" not in o and "take_profit" not in o
+
+
+def test_attach_protective_places_stop_and_tp_after_fill(env):
+    from desk.execution import orders as ords
+
+    env.venue.reject_types = {"stop_market"}
+    iid = make_intent(order_type="limit", limit_px=49900, tif="Gtc", take_profit=55000)
+    env.oms.process_intent(iid)
+    entry = orders_for(iid)["entry"]
+    env.venue.reject_types = set()
+    ords.transition(entry["id"], "partially_filled", filled_size=0.004)
+    r = env.oms.attach_protective(entry["id"], venue=env.venue)
+    assert r["action"] == "placed" and r["stop"] == "acknowledged"
+    from desk.db import fetch_all
+
+    live = fetch_all("SELECT kind, size, state FROM orders WHERE parent_order_id = :p AND state = 'acknowledged'",
+                     {"p": entry["id"]})
+    assert sorted((x["kind"], float(x["size"])) for x in live) == [("stop", 0.004), ("take_profit", 0.004)]
+    # more of the entry fills: protection is replaced at the new size
+    ords.transition(entry["id"], "filled", filled_size=0.01)
+    env.oms.attach_protective(entry["id"], venue=env.venue)
+    live = fetch_all("SELECT kind, size FROM orders WHERE parent_order_id = :p AND state = 'acknowledged'",
+                     {"p": entry["id"]})
+    assert sorted((x["kind"], float(x["size"])) for x in live) == [("stop", 0.01), ("take_profit", 0.01)]
+    assert env.oms.attach_protective(entry["id"], venue=env.venue)["action"] == "none"
+
+
+def test_attach_protective_unwinds_when_stop_still_rejected(env):
+    from desk.execution import orders as ords
+
+    env.venue.reject_types = {"stop_market"}
+    iid = make_intent(order_type="limit", limit_px=49900, tif="Gtc", take_profit=None)
+    env.oms.process_intent(iid)
+    entry = orders_for(iid)["entry"]
+    ords.transition(entry["id"], "filled", filled_size=0.01)
+    assert env.oms.attach_protective(entry["id"], venue=env.venue)["action"] == "unwound"
+    close = orders_for(iid)["close"]
+    assert close["reduce_only"] and float(close["size"]) == 0.01

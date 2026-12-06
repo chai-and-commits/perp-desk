@@ -113,9 +113,22 @@ def _cancel_siblings(network: str, order_id, venue) -> None:
                    severity="critical")
 
 
+def _attach_protective(network: str, order_id, venue) -> None:
+    """A resting entry filled (fully or partly): make sure its stop covers the filled size."""
+    try:
+        from desk.execution.oms import attach_protective
+
+        attach_protective(order_id, venue=venue)
+    except Exception as e:  # noqa: BLE001
+        log.error("sync.attach_protective_failed", network=network, order_id=str(order_id), error=str(e))
+        _alert("stop_failed", f"could not attach stop after entry {order_id} filled: {e}", network,
+               severity="critical")
+
+
 def _advance_from_fills(network: str, order_ids: set, source: str, venue=None) -> None:
     for oid in order_ids:
-        o = fetch_one("SELECT id, state, size FROM orders WHERE id = :i AND network = :n", {"i": oid, "n": network})
+        o = fetch_one("SELECT id, state, size, kind FROM orders WHERE id = :i AND network = :n",
+                      {"i": oid, "n": network})
         if o is None or o["state"] not in ("submitted", "acknowledged", "partially_filled"):
             continue
         agg = fetch_one("SELECT COALESCE(SUM(size),0) AS sz, COALESCE(SUM(size*px),0) AS notl "
@@ -131,6 +144,8 @@ def _advance_from_fills(network: str, order_ids: set, source: str, venue=None) -
                           data={"state": target, "filled_size": sz, "avg_fill_px": avg}))
         if target == "filled":
             _cancel_siblings(network, oid, venue)
+        if o["kind"] == "entry":
+            _attach_protective(network, oid, venue)
 
 
 def sync_loop_once(network: str, venue=None) -> dict:
