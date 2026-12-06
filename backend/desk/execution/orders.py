@@ -8,7 +8,7 @@ and raised (desk.types.IllegalTransition) and leave the row untouched.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -26,7 +26,7 @@ _UPDATABLE = {
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def create_order(*, network: str, client_order_id: str, kind: str, symbol: str, side: str, size: float,
